@@ -16,6 +16,13 @@ export function useAudioRecorder() {
             setDurationMillis(0);
             setMeteringLevels(new Array(30).fill(-160));
 
+            // ALWAYS ensure we have permissions right before creating the session!
+            const permission = await Audio.requestPermissionsAsync();
+            if (permission.status !== 'granted') {
+                console.error('[useAudioRecorder] Permission to access microphone was denied');
+                return;
+            }
+
             const { recording: newRecording } = await Audio.Recording.createAsync(
                 Audio.RecordingOptionsPresets.HIGH_QUALITY,
                 (status) => {

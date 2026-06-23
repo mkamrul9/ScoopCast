@@ -1,10 +1,5 @@
-import React, { useEffect } from 'react';
-import { StyleSheet } from 'react-native';
-import Animated, {
-    useSharedValue,
-    useAnimatedStyle,
-    withSpring
-} from 'react-native-reanimated';
+import React, { useEffect, useRef } from 'react';
+import { StyleSheet, Animated } from 'react-native';
 import { THEME } from '../constants/theme';
 
 export const WaveformBar = React.memo(({ level }) => {
@@ -12,25 +7,19 @@ export const WaveformBar = React.memo(({ level }) => {
     // We translate this to a pixel height between 5px and 100px.
     const targetHeight = Math.max(5, (level + 160) * 0.8);
 
-    // Define a shared value directly on the Native UI thread.
-    const animatedHeight = useSharedValue(5);
+    const animatedHeight = useRef(new Animated.Value(5)).current;
 
-    // Whenever the raw level changes, trigger a native spring animation
     useEffect(() => {
-        animatedHeight.value = withSpring(targetHeight, {
-            damping: 15,     // Friction. Lower bounces more.
-            stiffness: 200,  // Tension. Higher snaps faster.
-            mass: 0.5        // Lighter mass = faster acceleration
-        });
+        Animated.spring(animatedHeight, {
+            toValue: targetHeight,
+            damping: 15,
+            stiffness: 200,
+            mass: 0.5,
+            useNativeDriver: false
+        }).start();
     }, [level]);
 
-    // Map the native shared value to the style object
-    const animatedStyle = useAnimatedStyle(() => ({
-        height: animatedHeight.value,
-    }));
-
-    // Render using the Reanimated View
-    return <Animated.View style={[styles.waveBar, animatedStyle]} />;
+    return <Animated.View style={[styles.waveBar, { height: animatedHeight }]} />;
 });
 
 const styles = StyleSheet.create({

@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { StyleSheet, Text, View, Pressable, SafeAreaView, FlatList, Vibration } from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
-import { runOnJS } from 'react-native-reanimated';
 import { Ionicons } from '@expo/vector-icons';
 
 import { useAudioRecorder } from '../src/hooks/useAudioRecorder';
 import { audioSessionManager } from '../src/services/AudioSessionService';
 import { WaveformBar } from '../src/components/WaveformBar';
 import { THEME } from '../src/constants/theme';
+import { storageManager } from '../src/services/StorageService';
 
 export default function RecordingConsole() {
     // Pull in the audio engine hook
@@ -21,6 +21,7 @@ export default function RecordingConsole() {
 
     // Local State for dropped Markers
     const [markers, setMarkers] = useState([]);
+    const [savedSessions, setSavedSessions] = useState([]);
 
     // Initialize Hardware Permissions on mount
     useEffect(() => {
@@ -28,6 +29,9 @@ export default function RecordingConsole() {
             await audioSessionManager.configureAudioHardware();
         }
         initHardware();
+        
+        // Populate memory arrays cleanly via fast local-first read maps
+        setSavedSessions(storageManager.getAllLocalSessions());
     }, []);
 
     // The Marker Drop Logic
@@ -46,10 +50,9 @@ export default function RecordingConsole() {
     // 5. Native UI Thread Gesture Definition
     const doubleTapGesture = Gesture.Tap()
         .numberOfTaps(2)
+        .runOnJS(true) // Run callback on the JS thread without Reanimated
         .onEnd(() => {
-            // Because this gesture runs on the Native UI thread, we CANNOT call React state directly.
-            // We must use `runOnJS` to bridge the call back to the JavaScript thread.
-            runOnJS(addMarker)();
+            addMarker();
         });
 
     // Utility to format milliseconds into MM:SS
@@ -65,6 +68,19 @@ export default function RecordingConsole() {
         if (sessionData) {
             console.log('[App] Session finished:', sessionData.uri);
             console.log('[App] Markers captured:', markers.length);
+            
+            // Generate unified metadata record
+            const newSessionRecord = {
+                id: Date.now().toString(),
+                uri: sessionData.uri,
+                duration: sessionData.duration,
+                markers: [...markers], // Deep copy tracking array states
+                date: new Date().toISOString(),
+            };
+
+            // Synchronous save blocks disk loss risks entirely
+            const updatedDataset = storageManager.saveSessionLocally(newSessionRecord);
+            setSavedSessions(updatedDataset);
         }
     };
 
