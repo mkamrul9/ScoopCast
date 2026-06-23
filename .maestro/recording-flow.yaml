@@ -1,0 +1,29 @@
+appId: com.echoroute.app
+---
+- launchApp
+
+# Verify structural landing pad views are fully present
+- assertVisible: "EchoRoute"
+- assertVisible: "Field Audio Workspace"
+- assertVisible: "Ready to record"
+
+# Activate the core recording engine
+- tapOn:
+    id: "recordButton"
+
+# Assert system tracking states have transformed correctly
+- assertVisible: "Double-tap anywhere to drop a marker"
+
+# Execute UI Thread hardware gesture double-taps to drop timeline flags
+- doubleTapOn: "Double-tap anywhere to drop a marker"
+- doubleTapOn: "Double-tap anywhere to drop a marker"
+
+# Assert live markers register on the active display
+- assertVisible: "0:00 - Highlight Flag"
+
+# Terminate recording and force database storage commitments
+- tapOn:
+    id: "recordButton"
+
+# Assert data records fall securely back into historical session lists
+- assertVisible: "Recent Sessions"
