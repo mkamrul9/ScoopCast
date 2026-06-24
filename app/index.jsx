@@ -29,7 +29,7 @@ export default function RecordingConsole() {
             await audioSessionManager.configureAudioHardware();
         }
         initHardware();
-        
+
         // Populate memory arrays cleanly via fast local-first read maps
         setSavedSessions(storageManager.getAllLocalSessions());
     }, []);
@@ -47,7 +47,7 @@ export default function RecordingConsole() {
         }
     }, [isRecording, durationMillis]);
 
-    // 5. Native UI Thread Gesture Definition
+    // Native UI Thread Gesture Definition
     const doubleTapGesture = Gesture.Tap()
         .numberOfTaps(2)
         .runOnJS(true) // Run callback on the JS thread without Reanimated
@@ -68,7 +68,7 @@ export default function RecordingConsole() {
         if (sessionData) {
             console.log('[App] Session finished:', sessionData.uri);
             console.log('[App] Markers captured:', markers.length);
-            
+
             // Generate unified metadata record
             const newSessionRecord = {
                 id: Date.now().toString(),

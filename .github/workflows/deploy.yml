@@ -1,0 +1,33 @@
+name: Production Deployment Pipeline
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  validate-and-deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Extract Codebase Lines
+        uses: actions/checkout@v4
+
+      - name: Instantiate Node.js Runtime
+        uses: actions/setup-node@v4
+        with:
+          node-version: 18
+          cache: 'npm'
+
+      - name: Materialize Dependency Trees
+        run: npm ci
+
+      - name: Validate Component Architecture (Jest)
+        run: npm test -- --watchAll=false --maxWorkers=2
+
+      - name: Setup Expo Ecosystem Subsystems
+        uses: expo/expo-github-action@v8
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Dispatch Non-Interactive Cloud Build Trigger
+        run: eas build --platform all --profile production --non-interactive
