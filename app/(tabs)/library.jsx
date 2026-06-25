@@ -1,16 +1,20 @@
 // app/(tabs)/library.jsx  →  Tab 2: Library
 //
-// Manages all saved recording sessions:
-//  - Browse sessions with metadata (date, duration, marker count)
-//  - Rename sessions
-//  - Playback sessions
-//  - Biometric-gated delete
+// BUG FIXES applied in this version:
+//   1. SafeAreaView → from 'react-native-safe-area-context' (respects device insets)
+//   2. useFocusEffect → reloads sessions every time this tab gains focus.
+//      Previously, sessions saved in Studio were invisible here because the
+//      component mounted once and never re-fetched the in-memory store.
+//   3. Audio.setAudioModeAsync before playback → ensures the audio session is
+//      configured for playback (not recording) mode on Android.
 
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useCallback, useRef } from 'react';
 import {
-    StyleSheet, Text, View, SafeAreaView, FlatList,
-    Pressable, TextInput, Alert, Modal, ActivityIndicator,
+    StyleSheet, Text, View, FlatList,
+    Pressable, TextInput, Alert, Modal,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
 
@@ -22,6 +26,7 @@ import { requireBiometricUnlock } from '../../src/utils/Biometrics';
 // Helpers
 // ─────────────────────────────────────────────────────────────────────────────
 const formatTime = (millis) => {
+    if (!millis) return '0:00';
     const totalSeconds = Math.floor(millis / 1000);
     const minutes = Math.floor(totalSeconds / 60);
     const seconds = totalSeconds % 60;
@@ -29,6 +34,7 @@ const formatTime = (millis) => {
 };
 
 const formatDate = (isoString) => {
+    if (!isoString) return '—';
     const d = new Date(isoString);
     return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
         + '  '
@@ -41,7 +47,8 @@ const formatDate = (isoString) => {
 const RenameModal = React.memo(({ visible, currentName, onSave, onCancel }) => {
     const [name, setName] = useState(currentName || '');
 
-    useEffect(() => {
+    // Sync local name state whenever the modal opens with a new target
+    React.useEffect(() => {
         if (visible) setName(currentName || '');
     }, [visible, currentName]);
 
@@ -99,7 +106,7 @@ const SessionCard = React.memo(({ session, isPlaying, onPlay, onStop, onRename, 
             </View>
             <View style={styles.cardMeta}>
                 <Text style={styles.cardName} numberOfLines={1}>
-                    {session.name || `Session ${formatDate(session.date)}`}
+                    {session.name || `Session — ${formatDate(session.date)}`}
                 </Text>
                 <Text style={styles.cardSub}>
                     {formatDate(session.date)} · {formatTime(session.duration)} · {session.markers?.length ?? 0} flag{session.markers?.length !== 1 ? 's' : ''}
@@ -107,7 +114,7 @@ const SessionCard = React.memo(({ session, isPlaying, onPlay, onStop, onRename, 
             </View>
         </View>
 
-        {/* Right: actions */}
+        {/* Right: action buttons */}
         <View style={styles.cardActions}>
             <Pressable
                 style={styles.actionBtn}
@@ -117,7 +124,7 @@ const SessionCard = React.memo(({ session, isPlaying, onPlay, onStop, onRename, 
             >
                 <Ionicons
                     name={isPlaying ? 'stop-circle-outline' : 'play-circle-outline'}
-                    size={26}
+                    size={28}
                     color={isPlaying ? THEME.danger : THEME.primary}
                 />
             </Pressable>
@@ -151,17 +158,25 @@ const LibraryScreen = () => {
     const [renameTarget, setRenameTarget] = useState(null); // { id, name }
     const soundRef = useRef(null);
 
-    // Load sessions whenever this tab mounts / comes back into focus
-    useEffect(() => {
-        setSessions(storageManager.getAllLocalSessions());
-        return () => {
-            // Clean up any active playback when leaving the tab
-            if (soundRef.current) {
-                soundRef.current.stopAsync().catch(() => {});
-                soundRef.current.unloadAsync().catch(() => {});
-            }
-        };
-    }, []);
+    // ── FIX: useFocusEffect reloads sessions every time this tab is visited ──
+    // Previously: useEffect([], []) ran only on first mount — so sessions saved
+    // in Studio never appeared here until the app was fully restarted.
+    useFocusEffect(
+        useCallback(() => {
+            const loaded = storageManager.getAllLocalSessions();
+            setSessions(loaded);
+
+            // Cleanup: stop any active playback when leaving this tab
+            return () => {
+                if (soundRef.current) {
+                    soundRef.current.stopAsync().catch(() => {});
+                    soundRef.current.unloadAsync().catch(() => {});
+                    soundRef.current = null;
+                    setPlayingId(null);
+                }
+            };
+        }, [])
+    );
 
     // ── Playback ──────────────────────────────────────────────────────────────
     const handlePlay = useCallback(async (session) => {
@@ -171,31 +186,43 @@ const LibraryScreen = () => {
                 await soundRef.current.stopAsync();
                 await soundRef.current.unloadAsync();
                 soundRef.current = null;
+                setPlayingId(null);
             }
 
             if (!session.uri) {
-                Alert.alert('Playback Error', 'No audio file found for this session.');
+                Alert.alert('No Audio File', 'This session has no audio file attached to it.');
                 return;
             }
 
+            // FIX: Switch audio mode to playback before creating the sound.
+            // Without this on Android, the audio routing stays in "recording" mode
+            // and the sound plays at zero volume or through the earpiece.
+            await Audio.setAudioModeAsync({
+                allowsRecordingIOS: false,
+                playsInSilentModeIOS: true,
+                shouldDuckAndroid: true,
+                playThroughEarpieceAndroid: false,
+            });
+
             setPlayingId(session.id);
+
             const { sound } = await Audio.Sound.createAsync(
                 { uri: session.uri },
-                { shouldPlay: true }
+                { shouldPlay: true, volume: 1.0 }
             );
             soundRef.current = sound;
 
             sound.setOnPlaybackStatusUpdate((status) => {
-                if (status.didJustFinish) {
+                if (status.didJustFinish || status.error) {
                     setPlayingId(null);
-                    sound.unloadAsync();
+                    sound.unloadAsync().catch(() => {});
                     soundRef.current = null;
                 }
             });
         } catch (error) {
             console.error('[Library] Playback error:', error);
             setPlayingId(null);
-            Alert.alert('Playback Error', 'Could not play this recording.');
+            Alert.alert('Playback Error', 'Could not play this recording. The file may have been moved or deleted.');
         }
     }, []);
 
@@ -209,6 +236,7 @@ const LibraryScreen = () => {
             setPlayingId(null);
         } catch (error) {
             console.error('[Library] Stop error:', error);
+            setPlayingId(null);
         }
     }, []);
 
@@ -224,16 +252,11 @@ const LibraryScreen = () => {
         setRenameTarget(null);
     }, [renameTarget]);
 
-    const handleRenameCancel = useCallback(() => {
-        setRenameTarget(null);
-    }, []);
+    const handleRenameCancel = useCallback(() => setRenameTarget(null), []);
 
     // ── Delete (biometric-gated) ──────────────────────────────────────────────
     const handleDelete = useCallback(async (sessionId) => {
-        // If the session being deleted is playing, stop it first
-        if (playingId === sessionId) {
-            await handleStop();
-        }
+        if (playingId === sessionId) await handleStop();
 
         const isVerified = await requireBiometricUnlock('delete this recording');
         if (!isVerified) {
@@ -261,17 +284,16 @@ const LibraryScreen = () => {
 
     const EmptyComponent = useCallback(() => (
         <View style={styles.emptyState}>
-            <Ionicons name="mic-off-outline" size={48} color={THEME.subText} />
+            <Ionicons name="mic-off-outline" size={52} color={THEME.subText} />
             <Text style={styles.emptyTitle}>No Recordings Yet</Text>
             <Text style={styles.emptySubtitle}>
-                Head to the Studio tab to record your first session.
+                Head to the Studio tab, record something, and it will appear here automatically.
             </Text>
         </View>
     ), []);
 
     return (
         <SafeAreaView style={styles.container}>
-
             <View style={styles.header}>
                 <Text style={styles.title}>Library</Text>
                 <Text style={styles.subtitle}>
@@ -306,14 +328,14 @@ export default React.memo(LibraryScreen);
 // ─────────────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: THEME.bg },
-    header: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 16 },
+    header: { paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12 },
     title: { fontSize: 28, fontWeight: '900', color: THEME.text, letterSpacing: 1 },
     subtitle: { fontSize: 12, color: THEME.subText, marginTop: 4, fontWeight: '600' },
-    list: { paddingHorizontal: 20, paddingBottom: 20 },
-    listEmpty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 40 },
-    emptyState: { alignItems: 'center', gap: 12 },
+    list: { paddingHorizontal: 20, paddingBottom: 120 },
+    listEmpty: { flex: 1, justifyContent: 'center', alignItems: 'center', paddingHorizontal: 40, paddingBottom: 120 },
+    emptyState: { alignItems: 'center', gap: 14 },
     emptyTitle: { fontSize: 18, fontWeight: '700', color: THEME.text },
-    emptySubtitle: { fontSize: 14, color: THEME.subText, textAlign: 'center', lineHeight: 20 },
+    emptySubtitle: { fontSize: 14, color: THEME.subText, textAlign: 'center', lineHeight: 22 },
     separator: { height: 10 },
     card: {
         flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
@@ -335,7 +357,7 @@ const styles = StyleSheet.create({
 
 const modalStyles = StyleSheet.create({
     overlay: {
-        flex: 1, backgroundColor: 'rgba(0,0,0,0.7)',
+        flex: 1, backgroundColor: 'rgba(0,0,0,0.75)',
         justifyContent: 'center', alignItems: 'center', padding: 30,
     },
     sheet: {

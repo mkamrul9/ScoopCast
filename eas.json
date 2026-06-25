@@ -16,7 +16,8 @@
         "simulator": false
       },
       "android": {
-        "buildType": "app-bundle"
+        // "buildType": "app-bundle"
+        "buildType": "apk"
       }
     }
   },

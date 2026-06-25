@@ -1,21 +1,23 @@
-
+// app/_layout.jsx
 // Root layout for Expo Router.
-// This is the top of the navigation tree. All routes are children of this Stack.
-// The GestureHandlerRootView lives HERE (replacing App.js) so it wraps the entire
-// navigation tree, including the tab bar — which is required by react-native-gesture-handler.
+// GestureHandlerRootView + SafeAreaProvider must wrap the entire navigation
+// tree so that ALL child screens correctly respect top/bottom system insets
+// (status bar height, home indicator, gesture nav bar).
 
 import { Stack } from 'expo-router';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
+import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { StatusBar } from 'expo-status-bar';
 
 export default function RootLayout() {
   return (
     <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0F0F13' }}>
-      <StatusBar style="light" />
-      <Stack screenOptions={{ headerShown: false }}>
-        {/* Route directly into our Tabs group — no extra stack chrome needed */}
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-      </Stack>
+      <SafeAreaProvider>
+        <StatusBar style="light" />
+        <Stack screenOptions={{ headerShown: false }}>
+          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+        </Stack>
+      </SafeAreaProvider>
     </GestureHandlerRootView>
   );
 }

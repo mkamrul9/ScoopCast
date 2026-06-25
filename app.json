@@ -37,6 +37,12 @@
     "plugins": [
       "expo-router",
       "expo-secure-store"
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "4f8dee47-103a-4caa-95b8-5e2da146cab3"
+      }
+    }
   }
 }

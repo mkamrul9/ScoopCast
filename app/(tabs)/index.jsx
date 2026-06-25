@@ -7,15 +7,16 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-    StyleSheet, Text, View, Pressable, SafeAreaView,
+    StyleSheet, Text, View, Pressable,
     FlatList, Vibration,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 
 import { useAudioRecorder } from '../../src/hooks/useAudioRecorder';
 import { audioSessionManager } from '../../src/services/AudioSessionService';
-import { WaveformBar } from '../../src/components/WaveformBar';
+import { SkiaWaveform } from '../../src/components/SkiaWaveform';
 import { THEME } from '../../src/constants/theme';
 import { storageManager } from '../../src/services/StorageService';
 
@@ -113,11 +114,10 @@ const StudioScreen = () => {
                         {formatTime(durationMillis)}
                     </Text>
 
-                    <View style={styles.waveformContainer}>
-                        {meteringLevels.map((level, i) => (
-                            <WaveformBar key={i} level={level} />
-                        ))}
-                    </View>
+                    <SkiaWaveform
+                        meteringLevels={meteringLevels}
+                        isRecording={isRecording}
+                    />
 
                     <Text style={styles.helperText}>
                         {isRecording ? 'Double-tap anywhere to drop a marker' : 'Ready to record'}
@@ -193,11 +193,7 @@ const styles = StyleSheet.create({
         fontVariant: ['tabular-nums'],
     },
     timerActive: { color: THEME.text, fontWeight: '400' },
-    waveformContainer: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'center',
-        height: 120, gap: 4, marginTop: 30,
-    },
-    helperText: { color: THEME.subText, marginTop: 40, fontSize: 14 },
+    helperText: { color: THEME.subText, marginTop: 24, fontSize: 14 },
     markersContainer: { height: 60, paddingHorizontal: 20, marginTop: 12 },
     markerBadge: {
         flexDirection: 'row', alignItems: 'center', backgroundColor: THEME.primary,
@@ -205,7 +201,7 @@ const styles = StyleSheet.create({
     },
     markerText: { color: THEME.bg, fontWeight: 'bold', marginLeft: 6, fontSize: 12 },
     controlDeck: {
-        height: 120, justifyContent: 'center', alignItems: 'center', paddingBottom: 10,
+        height: 120, justifyContent: 'center', alignItems: 'center', paddingBottom: 100,
     },
     recordButton: {
         width: 80, height: 80, borderRadius: 40, backgroundColor: THEME.primary,

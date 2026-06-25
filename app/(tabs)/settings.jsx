@@ -5,9 +5,10 @@
 
 import React, { useState, useCallback } from 'react';
 import {
-    StyleSheet, Text, View, SafeAreaView, Switch,
+    StyleSheet, Text, View, Switch,
     Pressable, ScrollView, Alert,
 } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../../src/constants/theme';
 import { storageManager } from '../../src/services/StorageService';
@@ -193,7 +194,7 @@ const styles = StyleSheet.create({
     header: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 16 },
     title: { fontSize: 28, fontWeight: '900', color: THEME.text, letterSpacing: 1 },
     subtitle: { fontSize: 12, color: THEME.subText, marginTop: 4, fontWeight: '600' },
-    scrollContent: { paddingHorizontal: 20, paddingBottom: 40 },
+    scrollContent: { paddingHorizontal: 20, paddingBottom: 120 },
     sectionHeader: {
         fontSize: 11, fontWeight: '700', color: THEME.subText,
         textTransform: 'uppercase', letterSpacing: 1.5,
