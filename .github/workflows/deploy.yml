@@ -28,6 +28,7 @@ jobs:
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
+          packager: npm
 
       - name: Dispatch Non-Interactive Cloud Build Trigger
         run: eas build --platform all --profile production --non-interactive
