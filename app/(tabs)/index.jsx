@@ -141,6 +141,7 @@ const StudioScreen = () => {
             {/* Control Deck — anchored above the tab bar */}
             <View style={styles.controlDeck}>
                 <Pressable
+                    testID="recordButton"
                     style={[styles.recordButton, isRecording && styles.recordingButtonActive]}
                     onPress={isRecording ? handleStop : startRecording}
                     accessibilityLabel={isRecording ? 'Stop recording' : 'Start recording'}

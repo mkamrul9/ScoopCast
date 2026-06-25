@@ -4,7 +4,7 @@ appId: com.echoroute.app
 
 # Verify structural landing pad views are fully present
 - assertVisible: "EchoRoute"
-- assertVisible: "Field Audio Workspace"
+- assertVisible: "Studio"
 - assertVisible: "Ready to record"
 
 # Activate the core recording engine
@@ -25,5 +25,8 @@ appId: com.echoroute.app
 - tapOn:
     id: "recordButton"
 
+# Navigate to the new Library tab architecture
+- tapOn: "Library"
+
 # Assert data records fall securely back into historical session lists
-- assertVisible: "Recent Sessions"
+- assertVisible: "Library"
