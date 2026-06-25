@@ -1,5 +1,8 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { StyleSheet, Text, View, Pressable, SafeAreaView, FlatList, Vibration } from 'react-native';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import {
+    StyleSheet, Text, View, Pressable, SafeAreaView,
+    FlatList, Vibration, Alert
+} from 'react-native';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
 
@@ -8,9 +11,63 @@ import { audioSessionManager } from '../src/services/AudioSessionService';
 import { WaveformBar } from '../src/components/WaveformBar';
 import { THEME } from '../src/constants/theme';
 import { storageManager } from '../src/services/StorageService';
+import { requireBiometricUnlock } from '../src/utils/Biometrics';
 
-export default function RecordingConsole() {
-    // Pull in the audio engine hook
+// ─────────────────────────────────────────────────────────────────────────────
+// PERFORMANCE NOTE — The 16.6ms Rule
+//
+// This component re-renders every 50ms while recording because `meteringLevels`
+// and `durationMillis` update via the audio status callback. That's 20 renders
+// per second. Every function defined inside this component that is NOT wrapped
+// in useCallback gets a brand-new reference each render, forcing every child
+// that receives it as a prop to also re-render — even if the actual behaviour
+// hasn't changed at all.
+//
+// The master fix applied throughout this file:
+//   1. All event handlers → useCallback with explicit dependency arrays
+//   2. formatTime utility  → useCallback (no deps, created once on mount)
+//   3. doubleTapGesture    → useMemo (object recreated only when addMarker changes)
+//   4. FlatList renderItem → useCallback (stable reference, memo-safe)
+//   5. RecordingConsole    → React.memo (final safety net at the root level)
+// ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * SessionCard
+ * Renders a single saved session row with a biometric-gated delete button.
+ * Separated into its own memo component so a delete in one row doesn't
+ * re-render all other rows in the FlatList.
+ */
+const SessionCard = React.memo(({ session, onDelete, formatTime }) => (
+    <View style={styles.sessionCard}>
+        <View style={styles.sessionCardLeft}>
+            <Ionicons name="mic-circle" size={20} color={THEME.primary} />
+            <View style={styles.sessionCardInfo}>
+                <Text style={styles.sessionCardDate}>
+                    {new Date(session.date).toLocaleString()}
+                </Text>
+                <Text style={styles.sessionCardMeta}>
+                    {formatTime(session.duration)} · {session.markers?.length ?? 0} marker{session.markers?.length !== 1 ? 's' : ''}
+                </Text>
+            </View>
+        </View>
+        <Pressable
+            style={styles.deleteButton}
+            onPress={() => onDelete(session.id)}
+            accessibilityLabel="Delete this recording session"
+            accessibilityRole="button"
+            hitSlop={8}
+        >
+            <Ionicons name="trash-outline" size={18} color={THEME.danger} />
+        </Pressable>
+    </View>
+));
+SessionCard.displayName = 'SessionCard';
+
+// ─────────────────────────────────────────────────────────────────────────────
+// RecordingConsole — Main Screen
+// ─────────────────────────────────────────────────────────────────────────────
+const RecordingConsole = () => {
+    // Pull in the audio engine hook (startRecording/stopRecording are stable refs)
     const {
         isRecording,
         durationMillis,
@@ -19,70 +76,111 @@ export default function RecordingConsole() {
         stopRecording
     } = useAudioRecorder();
 
-    // Local State for dropped Markers
     const [markers, setMarkers] = useState([]);
     const [savedSessions, setSavedSessions] = useState([]);
 
-    // Initialize Hardware Permissions on mount
+    // Initialize hardware permissions and load sessions on mount
     useEffect(() => {
         async function initHardware() {
             await audioSessionManager.configureAudioHardware();
         }
         initHardware();
-
-        // Populate memory arrays cleanly via fast local-first read maps
         setSavedSessions(storageManager.getAllLocalSessions());
     }, []);
 
-    // The Marker Drop Logic
-    // We use useCallback so the function reference doesn't change on every frame render
+    // ── formatTime ──────────────────────────────────────────────────────────
+    // useCallback with no deps: the logic never changes so this is created once
+    // on mount and the same reference is reused forever.
+    const formatTime = useCallback((millis) => {
+        const totalSeconds = Math.floor(millis / 1000);
+        const minutes = Math.floor(totalSeconds / 60);
+        const seconds = totalSeconds % 60;
+        return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
+    }, []);
+
+    // ── addMarker ────────────────────────────────────────────────────────────
+    // Depends on isRecording and durationMillis — recreated when either changes.
     const addMarker = useCallback(() => {
         if (isRecording) {
             setMarkers((prev) => [
                 { id: Date.now().toString(), time: durationMillis, label: 'Highlight Flag' },
                 ...prev
             ]);
-            // Tactile feedback to confirm the drop without the user looking at the screen
             Vibration.vibrate(100);
         }
     }, [isRecording, durationMillis]);
 
-    // Native UI Thread Gesture Definition
-    const doubleTapGesture = Gesture.Tap()
-        .numberOfTaps(2)
-        .runOnJS(true) // Run callback on the JS thread without Reanimated
-        .onEnd(() => {
-            addMarker();
-        });
+    // ── doubleTapGesture ─────────────────────────────────────────────────────
+    // useMemo so the gesture object is only recreated when addMarker changes
+    // (i.e. only when isRecording or durationMillis changes — not every render).
+    const doubleTapGesture = useMemo(() =>
+        Gesture.Tap()
+            .numberOfTaps(2)
+            .runOnJS(true)
+            .onEnd(() => { addMarker(); }),
+        [addMarker]
+    );
 
-    // Utility to format milliseconds into MM:SS
-    const formatTime = (millis) => {
-        const totalSeconds = Math.floor(millis / 1000);
-        const minutes = Math.floor(totalSeconds / 60);
-        const seconds = totalSeconds % 60;
-        return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
-    };
-
-    const handleStop = async () => {
+    // ── handleStop ───────────────────────────────────────────────────────────
+    // Depends on markers — recreated only when the markers array changes.
+    const handleStop = useCallback(async () => {
         const sessionData = await stopRecording();
         if (sessionData) {
             console.log('[App] Session finished:', sessionData.uri);
             console.log('[App] Markers captured:', markers.length);
 
-            // Generate unified metadata record
             const newSessionRecord = {
                 id: Date.now().toString(),
                 uri: sessionData.uri,
                 duration: sessionData.duration,
-                markers: [...markers], // Deep copy tracking array states
+                markers: [...markers],
                 date: new Date().toISOString(),
             };
 
-            // Synchronous save blocks disk loss risks entirely
             const updatedDataset = storageManager.saveSessionLocally(newSessionRecord);
             setSavedSessions(updatedDataset);
+            setMarkers([]);
         }
-    };
+    }, [stopRecording, markers]);
+
+    // ── handleDeleteSession ───────────────────────────────────────────────────
+    // Biometric-gated deletion. The function reference is stable (no deps that
+    // would cause unnecessary recreation).
+    const handleDeleteSession = useCallback(async (sessionId) => {
+        // Gate behind biometrics — this is an irreversible action
+        const isVerified = await requireBiometricUnlock('delete this recording');
+
+        if (!isVerified) {
+            Alert.alert('Authentication Failed', 'You must authenticate to delete a recording.');
+            return;
+        }
+
+        const updatedSessions = storageManager.deleteSession(sessionId);
+        setSavedSessions(updatedSessions);
+    }, []);
+
+    // ── renderMarkerItem ─────────────────────────────────────────────────────
+    // Stable reference for the markers FlatList — no deps needed.
+    const renderMarkerItem = useCallback(({ item }) => (
+        <View style={styles.markerBadge}>
+            <Ionicons name="flag" size={14} color={THEME.bg} />
+            <Text style={styles.markerText}>{formatTime(item.time)} - {item.label}</Text>
+        </View>
+    ), [formatTime]);
+
+    // ── renderSessionItem ────────────────────────────────────────────────────
+    // Stable reference for the sessions FlatList.
+    const renderSessionItem = useCallback(({ item }) => (
+        <SessionCard
+            session={item}
+            onDelete={handleDeleteSession}
+            formatTime={formatTime}
+        />
+    ), [handleDeleteSession, formatTime]);
+
+    // ── markerKeyExtractor / sessionKeyExtractor ─────────────────────────────
+    const markerKeyExtractor = useCallback((item) => item.id, []);
+    const sessionKeyExtractor = useCallback((item) => item.id, []);
 
     return (
         <SafeAreaView style={styles.container}>
@@ -119,15 +217,10 @@ export default function RecordingConsole() {
                 {isRecording && markers.length > 0 && (
                     <FlatList
                         data={markers}
-                        keyExtractor={(item) => item.id}
+                        keyExtractor={markerKeyExtractor}
                         horizontal
                         showsHorizontalScrollIndicator={false}
-                        renderItem={({ item }) => (
-                            <View style={styles.markerBadge}>
-                                <Ionicons name="flag" size={14} color={THEME.bg} />
-                                <Text style={styles.markerText}>{formatTime(item.time)} - {item.label}</Text>
-                            </View>
-                        )}
+                        renderItem={renderMarkerItem}
                     />
                 )}
             </View>
@@ -137,6 +230,8 @@ export default function RecordingConsole() {
                 <Pressable
                     style={[styles.recordButton, isRecording && styles.recordingButtonActive]}
                     onPress={isRecording ? handleStop : startRecording}
+                    accessibilityLabel={isRecording ? 'Stop recording' : 'Start recording'}
+                    accessibilityRole="button"
                 >
                     {isRecording ? (
                         <Ionicons name="square" size={32} color="#FFF" />
@@ -146,13 +241,33 @@ export default function RecordingConsole() {
                 </Pressable>
             </View>
 
+            {/* Saved Sessions List */}
+            {savedSessions.length > 0 && (
+                <View style={styles.sessionsContainer}>
+                    <Text style={styles.sectionTitle}>Saved Sessions</Text>
+                    <FlatList
+                        data={savedSessions}
+                        keyExtractor={sessionKeyExtractor}
+                        renderItem={renderSessionItem}
+                        scrollEnabled={true}
+                        showsVerticalScrollIndicator={false}
+                        ItemSeparatorComponent={() => <View style={styles.separator} />}
+                    />
+                </View>
+            )}
+
         </SafeAreaView>
     );
-}
+};
 
-// ------------------------------------------
+// Wrap the entire screen in React.memo as the final safety net.
+// This prevents re-renders if a parent ever injects new props without
+// changing their values (e.g., navigation containers).
+export default React.memo(RecordingConsole);
+
+// ─────────────────────────────────────────────────────────────────────────────
 // DESIGN SYSTEM STYLES
-// ------------------------------------------
+// ─────────────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: THEME.bg },
     header: { padding: 20, marginTop: 20 },
@@ -184,5 +299,55 @@ const styles = StyleSheet.create({
     },
     recordingButtonActive: {
         backgroundColor: THEME.danger, shadowColor: THEME.danger, transform: [{ scale: 0.95 }],
+    },
+    // ── Sessions List ────────────────────────────────────────────────────────
+    sessionsContainer: {
+        maxHeight: 240,
+        marginHorizontal: 20,
+        marginBottom: 20,
+    },
+    sectionTitle: {
+        fontSize: 12,
+        fontWeight: '700',
+        color: THEME.subText,
+        textTransform: 'uppercase',
+        letterSpacing: 1,
+        marginBottom: 10,
+    },
+    sessionCard: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: THEME.surface,
+        borderRadius: 12,
+        paddingVertical: 12,
+        paddingHorizontal: 14,
+        borderWidth: 1,
+        borderColor: '#2A2A35',
+    },
+    sessionCardLeft: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        flex: 1,
+        gap: 10,
+    },
+    sessionCardInfo: {
+        flex: 1,
+    },
+    sessionCardDate: {
+        color: THEME.text,
+        fontSize: 13,
+        fontWeight: '600',
+    },
+    sessionCardMeta: {
+        color: THEME.subText,
+        fontSize: 11,
+        marginTop: 2,
+    },
+    deleteButton: {
+        padding: 6,
+    },
+    separator: {
+        height: 8,
     },
 });

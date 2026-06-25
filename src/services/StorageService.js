@@ -33,6 +33,9 @@ class StorageService {
     /**
      * Performs an immediate synchronous local disk save.
      * Eliminates asynchronous layout blockages.
+     *
+     * @param {Object} sessionPayload - The raw session object {id, uri, duration, markers, date}
+     * @returns {Array} The full updated session list
      */
     saveSessionLocally(sessionPayload) {
         try {
@@ -59,6 +62,8 @@ class StorageService {
 
     /**
      * Retrieves all sessions natively stored on disk.
+     *
+     * @returns {Array} All persisted session records
      */
     getAllLocalSessions() {
         try {
@@ -71,8 +76,35 @@ class StorageService {
     }
 
     /**
+     * Permanently removes a single session from local storage by its ID.
+     * This is a destructive, irreversible action — always gate it behind
+     * biometric authentication before calling (see src/utils/Biometrics.js).
+     *
+     * @param {string} sessionId - The unique ID of the session to delete
+     * @returns {Array} The updated session list (with the record removed)
+     */
+    deleteSession(sessionId) {
+        try {
+            const raw = storage.getString(this.STORAGE_KEY);
+            if (!raw) return [];
+
+            const sessions = JSON.parse(raw);
+            const filtered = sessions.filter(s => s.id !== sessionId);
+            storage.set(this.STORAGE_KEY, filtered);
+
+            console.log(`[StorageService] Session ${sessionId} permanently deleted from local store.`);
+            return filtered;
+        } catch (error) {
+            console.error('[StorageService] Failed to delete session from local store:', error);
+            return this.getAllLocalSessions(); // Return current state on error
+        }
+    }
+
+    /**
      * Background transactional worker. Handles data ingestion to Appwrite.
      * Implements complete network isolation defenses.
+     *
+     * @param {Object} session - The enriched session payload to sync
      */
     async triggerBackgroundSync(session) {
         console.log(`[Sync Queue] Initiating task for transaction: ${session.id}`);
@@ -104,6 +136,51 @@ class StorageService {
         }
     }
 
+    /**
+     * Renames a session. Used by the Library tab rename modal.
+     *
+     * @param {string} sessionId - The ID of the session to rename
+     * @param {string} newName   - The new display name
+     * @returns {Array} Updated session list
+     */
+    renameSession(sessionId, newName) {
+        try {
+            const raw = storage.getString(this.STORAGE_KEY);
+            if (!raw) return [];
+            const sessions = JSON.parse(raw);
+            const updated = sessions.map(s =>
+                s.id === sessionId ? { ...s, name: newName } : s
+            );
+            storage.set(this.STORAGE_KEY, updated);
+            return updated;
+        } catch (error) {
+            console.error('[StorageService] Failed to rename session:', error);
+            return this.getAllLocalSessions();
+        }
+    }
+
+    /**
+     * Removes ALL sessions from local storage.
+     * Destructive — always gate behind biometric + alert confirmation.
+     *
+     * @returns {Array} Empty array
+     */
+    clearAllSessions() {
+        try {
+            storage.set(this.STORAGE_KEY, []);
+            console.log('[StorageService] All sessions cleared.');
+            return [];
+        } catch (error) {
+            console.error('[StorageService] Failed to clear all sessions:', error);
+            return this.getAllLocalSessions();
+        }
+    }
+
+    /**
+     * Marks a session as synced to the cloud after a successful background upload.
+     *
+     * @param {string} sessionId - The ID of the synced session
+     */
     markAsSynced(sessionId) {
         const raw = storage.getString(this.STORAGE_KEY);
         if (!raw) return;
