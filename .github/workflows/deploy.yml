@@ -33,4 +33,4 @@ jobs:
       - name: Dispatch Non-Interactive Cloud Build Trigger
         env:
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-        run: eas build --platform all --profile production --non-interactive
+        run: eas build --platform android --profile production --non-interactive

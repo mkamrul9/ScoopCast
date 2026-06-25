@@ -16,7 +16,8 @@
       "supportsTablet": false,
       "bundleIdentifier": "com.echoroute.app",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "EchoRoute requires continuous access to your microphone to capture high-fidelity field recordings and drop contextual timeline flags."
+        "NSMicrophoneUsageDescription": "EchoRoute requires continuous access to your microphone to capture high-fidelity field recordings and drop contextual timeline flags.",
+        "ITSAppUsesNonExemptEncryption": false
       },
       "UIBackgroundModes": [
         "audio"
