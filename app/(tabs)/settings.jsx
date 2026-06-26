@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../../src/constants/theme';
 import { storageManager } from '../../src/services/StorageService';
+import { useSessionStore } from '../../src/store/useSessionStore';
 import { requireBiometricUnlock } from '../../src/utils/Biometrics';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -47,7 +48,10 @@ const SettingsScreen = () => {
     // Background audio (persist recording when app is backgrounded)
     const [backgroundAudio, setBackgroundAudio] = useState(true);
 
-    const sessionCount = storageManager.getAllLocalSessions().length;
+    // Subscribe to the global sessions array so the count stays live
+    // (e.g. after Studio records a new session, this updates instantly)
+    const sessions = useSessionStore((state) => state.sessions);
+    const sessionCount = sessions.length;
 
     // ── Clear all sessions (biometric-gated) ─────────────────────────────────
     const handleClearStorage = useCallback(async () => {
@@ -66,7 +70,10 @@ const SettingsScreen = () => {
                     text: 'Clear All',
                     style: 'destructive',
                     onPress: () => {
+                        // 1. Wipe from StorageService (on-device store)
                         storageManager.clearAllSessions();
+                        // 2. Reset Zustand global state so Library tab clears instantly
+                        useSessionStore.setState({ sessions: [] });
                         Alert.alert('Done', 'All recordings have been deleted.');
                     },
                 },

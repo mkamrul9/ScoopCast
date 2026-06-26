@@ -7,7 +7,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     StyleSheet, Text, View, Pressable,
-    FlatList, Vibration,
+    Vibration,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -16,6 +16,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useAudioRecorder } from '../../src/hooks/useAudioRecorder';
 import { audioSessionManager } from '../../src/services/AudioSessionService';
 import { SkiaWaveform } from '../../src/components/SkiaWaveform';
+import { MarkerTimeline } from '../../src/components/MarkerTimeline';
 import { THEME } from '../../src/constants/theme';
 import { useSessionStore } from '../../src/store/useSessionStore';
 import { Toast } from '../../src/components/Toast';
@@ -54,6 +55,13 @@ const StudioScreen = () => {
         const seconds = totalSeconds % 60;
         return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
     }, []);
+
+    // ── handleStart ───────────────────────────────────────────────────────────
+    // Clears any leftover markers from the previous session before starting
+    const handleStart = useCallback(async () => {
+        setMarkers([]);
+        await startRecording();
+    }, [startRecording]);
 
     // ── addMarker ─────────────────────────────────────────────────────────────
     const addMarker = useCallback(() => {
@@ -98,15 +106,7 @@ const StudioScreen = () => {
         }
     }, [stopRecording, markers, addSession]);
 
-    // ── renderMarkerItem ──────────────────────────────────────────────────────
-    const renderMarkerItem = useCallback(({ item }) => (
-        <View style={styles.markerBadge}>
-            <Ionicons name="flag" size={14} color={THEME.bg} />
-            <Text style={styles.markerText}>{formatTime(item.time)} - {item.label}</Text>
-        </View>
-    ), [formatTime]);
 
-    const markerKeyExtractor = useCallback((item) => item.id, []);
 
     return (
         <SafeAreaView style={styles.container}>
@@ -142,25 +142,15 @@ const StudioScreen = () => {
                 </View>
             </GestureDetector>
 
-            {/* Live Markers Feed */}
-            <View style={styles.markersContainer}>
-                {isRecording && markers.length > 0 && (
-                    <FlatList
-                        data={markers}
-                        keyExtractor={markerKeyExtractor}
-                        horizontal
-                        showsHorizontalScrollIndicator={false}
-                        renderItem={renderMarkerItem}
-                    />
-                )}
-            </View>
+            {/* Marker Timeline — shows during recording, springs in with LayoutAnimation */}
+            {isRecording && <MarkerTimeline markers={markers} />}
 
             {/* Control Deck — anchored above the tab bar */}
             <View style={styles.controlDeck}>
                 <Pressable
                     testID="recordButton"
                     style={[styles.recordButton, isRecording && styles.recordingButtonActive]}
-                    onPress={isRecording ? handleStop : startRecording}
+                    onPress={isRecording ? handleStop : handleStart}
                     accessibilityLabel={isRecording ? 'Stop recording' : 'Start recording'}
                     accessibilityRole="button"
                 >
@@ -212,12 +202,6 @@ const styles = StyleSheet.create({
     },
     timerActive: { color: THEME.text, fontWeight: '400' },
     helperText: { color: THEME.subText, marginTop: 24, fontSize: 14 },
-    markersContainer: { height: 60, paddingHorizontal: 20, marginTop: 12 },
-    markerBadge: {
-        flexDirection: 'row', alignItems: 'center', backgroundColor: THEME.primary,
-        paddingHorizontal: 12, paddingVertical: 8, borderRadius: 100, marginRight: 10, height: 36,
-    },
-    markerText: { color: THEME.bg, fontWeight: 'bold', marginLeft: 6, fontSize: 12 },
     controlDeck: {
         height: 120, justifyContent: 'center', alignItems: 'center', paddingBottom: 100,
     },
