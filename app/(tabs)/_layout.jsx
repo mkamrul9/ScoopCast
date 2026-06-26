@@ -1,17 +1,4 @@
-// app/(tabs)/_layout.jsx
 // Bottom Tab Navigator definition.
-//
-// FIX: The tab bar was overlapping Android's home/back/recents gesture nav bar.
-//
-// Root cause: hardcoded `height: 60` + `paddingBottom: 10` ignores the device's
-// bottom system inset (the space reserved for gesture nav or 3-button nav bar).
-//
-// Fix: Read the bottom inset from useSafeAreaInsets() and add it to the bar
-// height dynamically. This means:
-//   - Devices with gesture nav (e.g. most modern Android): inset ≈ 24–34px
-//   - Devices with 3-button nav bar: inset ≈ 0 (buttons are outside the window)
-//   - iPhone with home indicator: inset ≈ 34px
-// The tab bar grows to accommodate whichever inset is present.
 
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';

@@ -1,4 +1,3 @@
-// app/_layout.jsx
 // Root layout for Expo Router.
 // GestureHandlerRootView + SafeAreaProvider must wrap the entire navigation
 // tree so that ALL child screens correctly respect top/bottom system insets

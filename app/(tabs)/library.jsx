@@ -1,12 +1,4 @@
 // app/(tabs)/library.jsx  →  Tab 2: Library
-//
-// BUG FIXES applied in this version:
-//   1. SafeAreaView → from 'react-native-safe-area-context' (respects device insets)
-//   2. useFocusEffect → reloads sessions every time this tab gains focus.
-//      Previously, sessions saved in Studio were invisible here because the
-//      component mounted once and never re-fetched the in-memory store.
-//   3. Audio.setAudioModeAsync before playback → ensures the audio session is
-//      configured for playback (not recording) mode on Android.
 
 import React, { useState, useCallback, useRef } from 'react';
 import {
@@ -19,7 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
 
 import { THEME } from '../../src/constants/theme';
-import { storageManager } from '../../src/services/StorageService';
+import { useSessionStore } from '../../src/store/useSessionStore';
 import { requireBiometricUnlock } from '../../src/utils/Biometrics';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -153,29 +145,33 @@ SessionCard.displayName = 'SessionCard';
 // LibraryScreen
 // ─────────────────────────────────────────────────────────────────────────────
 const LibraryScreen = () => {
-    const [sessions, setSessions] = useState([]);
+    // Subscribe to the global sessions array — updates instantly when Studio saves
+    const sessions = useSessionStore((state) => state.sessions);
+    const loadSessions = useSessionStore((state) => state.loadSessions);
+    const storeRenameSession = useSessionStore((state) => state.renameSession);
+    const storeDeleteSession = useSessionStore((state) => state.deleteSession);
+
     const [playingId, setPlayingId] = useState(null);
     const [renameTarget, setRenameTarget] = useState(null); // { id, name }
     const soundRef = useRef(null);
 
-    // ── FIX: useFocusEffect reloads sessions every time this tab is visited ──
-    // Previously: useEffect([], []) ran only on first mount — so sessions saved
-    // in Studio never appeared here until the app was fully restarted.
+    // ── useFocusEffect: sync StorageService → Zustand store on every tab visit ──
+    // This ensures sessions saved in Studio are visible even if the Library
+    // tab was mounted before the first session was recorded.
     useFocusEffect(
         useCallback(() => {
-            const loaded = storageManager.getAllLocalSessions();
-            setSessions(loaded);
+            loadSessions();
 
             // Cleanup: stop any active playback when leaving this tab
             return () => {
                 if (soundRef.current) {
-                    soundRef.current.stopAsync().catch(() => {});
-                    soundRef.current.unloadAsync().catch(() => {});
+                    soundRef.current.stopAsync().catch(() => { });
+                    soundRef.current.unloadAsync().catch(() => { });
                     soundRef.current = null;
                     setPlayingId(null);
                 }
             };
-        }, [])
+        }, [loadSessions])
     );
 
     // ── Playback ──────────────────────────────────────────────────────────────
@@ -215,7 +211,7 @@ const LibraryScreen = () => {
             sound.setOnPlaybackStatusUpdate((status) => {
                 if (status.didJustFinish || status.error) {
                     setPlayingId(null);
-                    sound.unloadAsync().catch(() => {});
+                    sound.unloadAsync().catch(() => { });
                     soundRef.current = null;
                 }
             });
@@ -247,14 +243,14 @@ const LibraryScreen = () => {
 
     const handleRenameSave = useCallback((newName) => {
         if (!renameTarget) return;
-        const updated = storageManager.renameSession(renameTarget.id, newName);
-        setSessions(updated);
+        // Update StorageService and global Zustand store in one call
+        storeRenameSession(renameTarget.id, newName);
         setRenameTarget(null);
-    }, [renameTarget]);
+    }, [renameTarget, storeRenameSession]);
 
     const handleRenameCancel = useCallback(() => setRenameTarget(null), []);
 
-    // ── Delete (biometric-gated) ──────────────────────────────────────────────
+    // ── Delete (biometric-gated) ────────────────────────────────────────────────────
     const handleDelete = useCallback(async (sessionId) => {
         if (playingId === sessionId) await handleStop();
 
@@ -264,9 +260,9 @@ const LibraryScreen = () => {
             return;
         }
 
-        const updated = storageManager.deleteSession(sessionId);
-        setSessions(updated);
-    }, [playingId, handleStop]);
+        // Delete from global Zustand store
+        storeDeleteSession(sessionId);
+    }, [playingId, handleStop, storeDeleteSession]);
 
     // ── FlatList helpers ──────────────────────────────────────────────────────
     const keyExtractor = useCallback((item) => item.id, []);

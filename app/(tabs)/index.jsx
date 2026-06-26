@@ -1,9 +1,8 @@
 // app/(tabs)/index.jsx  →  Tab 1: Studio
-//
+
 // Dedicated exclusively to the recording UI.
 // The stage NEVER shrinks, shifts, or reflows because the sessions list
-// no longer lives here — it was moved to the Library tab.
-// This gives the waveform and timer a fully static, anchored layout.
+// is now owned by the global Zustand store — not local component state.
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
@@ -18,7 +17,8 @@ import { useAudioRecorder } from '../../src/hooks/useAudioRecorder';
 import { audioSessionManager } from '../../src/services/AudioSessionService';
 import { SkiaWaveform } from '../../src/components/SkiaWaveform';
 import { THEME } from '../../src/constants/theme';
-import { storageManager } from '../../src/services/StorageService';
+import { useSessionStore } from '../../src/store/useSessionStore';
+import { Toast } from '../../src/components/Toast';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Studio Screen — RecordingConsole
@@ -32,7 +32,12 @@ const StudioScreen = () => {
         stopRecording,
     } = useAudioRecorder();
 
+    // Global store action — saving a session notifies the Library tab instantly
+    const addSession = useSessionStore((state) => state.addSession);
+
     const [markers, setMarkers] = useState([]);
+    // Local UI state only — toast visibility never needs to be global
+    const [toastVisible, setToastVisible] = useState(false);
 
     // Initialize audio hardware on mount
     useEffect(() => {
@@ -83,10 +88,15 @@ const StudioScreen = () => {
                 name: `Session ${new Date().toLocaleTimeString()}`,
             };
 
-            storageManager.saveSessionLocally(newSessionRecord);
-            setMarkers([]); // Clear markers after save
+            // Persist to StorageService AND update the global Zustand store
+            // so the Library tab sees the new session without a full re-fetch.
+            addSession(newSessionRecord);
+
+            setMarkers([]); // Reset markers for the next recording
+            setToastVisible(true); // Trigger the drop-down notification
+            Vibration.vibrate([50, 50]); // Double-pulse haptic feedback
         }
-    }, [stopRecording, markers]);
+    }, [stopRecording, markers, addSession]);
 
     // ── renderMarkerItem ──────────────────────────────────────────────────────
     const renderMarkerItem = useCallback(({ item }) => (
@@ -100,6 +110,13 @@ const StudioScreen = () => {
 
     return (
         <SafeAreaView style={styles.container}>
+
+            {/* Drop-down toast — lives outside the stage so it overlaps everything */}
+            <Toast
+                message="Session saved to Library"
+                visible={toastVisible}
+                onHide={() => setToastVisible(false)}
+            />
 
             {/* Header */}
             <View style={styles.header}>
