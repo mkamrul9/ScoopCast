@@ -24,7 +24,7 @@ import { analytics } from '../src/services/AnalyticsService';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
-export const ONBOARDING_KEY = 'echoroute_onboarding_v1';
+export const ONBOARDING_KEY = 'scoopcast_onboarding_v1';
 
 // ── Slide data ─────────────────────────────────────────────────────────────────
 const SLIDES = [
@@ -49,7 +49,7 @@ const SLIDES = [
         icon: 'sparkles',
         iconColor: '#FFD700',
         title: 'AI Transcription, Instantly',
-        subtitle: 'EchoRoute Pro transcribes your recordings with Whisper-grade accuracy. Search, copy, and share your words — not just audio.',
+        subtitle: 'ScoopCast Pro transcribes your recordings with Whisper-grade accuracy. Search, copy, and share your words — not just audio.',
         accent: '#FFD700',
     },
 ];

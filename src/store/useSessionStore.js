@@ -66,7 +66,7 @@ export const useSessionStore = create(
             },
         }),
         {
-            name: 'echoroute-sessions-v1', // AsyncStorage key — bump suffix to wipe old data on schema changes
+            name: 'scoopcast-sessions-v1', // AsyncStorage key — bump suffix to wipe old data on schema changes
             storage: createJSONStorage(() => AsyncStorage),
         }
     )

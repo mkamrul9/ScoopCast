@@ -23,7 +23,7 @@ import * as FileSystem from 'expo-file-system';
  */
 export const makeAudioPermanent = async (tempUri, sessionId) => {
     try {
-        const fileName = `echoroute_${sessionId}.m4a`;
+        const fileName = `scoopcast_${sessionId}.m4a`;
         const permanentUri = `${FileSystem.documentDirectory}${fileName}`;
 
         await FileSystem.moveAsync({

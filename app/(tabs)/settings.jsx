@@ -19,7 +19,7 @@ import { useEntitlementStore } from '../../src/store/useEntitlementStore';
 import { requireBiometricUnlock } from '../../src/utils/Biometrics';
 
 // AsyncStorage keys for settings persistence
-const SETTINGS_KEY = 'echoroute_settings_v1';
+const SETTINGS_KEY = 'scoopcast_settings_v1';
 const DEFAULT_SETTINGS = {
     highQuality: true,
     biometricDelete: true,
@@ -133,7 +133,7 @@ const SettingsScreen = () => {
         <SafeAreaView style={styles.container}>
             <View style={styles.header}>
                 <Text style={styles.title}>Settings</Text>
-                <Text style={styles.subtitle}>EchoRoute v1.0.0</Text>
+                <Text style={styles.subtitle}>ScoopCast v1.0.1</Text>
             </View>
 
             <ScrollView
@@ -148,7 +148,7 @@ const SettingsScreen = () => {
                                 <Ionicons name="sparkles" size={20} color={THEME.bg} />
                                 <View>
                                     <Text style={styles.proBannerTitle}>Upgrade to Pro</Text>
-                                    <Text style={styles.proBannerSub}>AI transcription · Cloud sync · Unlimited</Text>
+                                    <Text style={styles.proBannerSub}>Transcription · Cloud sync · Unlimited</Text>
                                 </View>
                             </View>
                             <Ionicons name="chevron-forward" size={18} color={THEME.bg} />
@@ -235,8 +235,8 @@ const SettingsScreen = () => {
                 <View style={styles.group}>
                     <SettingsRow
                         icon="information-circle-outline"
-                        label="EchoRoute"
-                        sublabel={`Field Audio Workspace · v1.0.1 · ${isPro ? '✦ Pro' : 'Free'}`}
+                        label="ScoopCast"
+                        sublabel={`Field Audio Studio · v1.0.1 · ${isPro ? '✦ Pro' : 'Free'}`}
                         right={null}
                     />
                     <View style={styles.divider} />
@@ -249,7 +249,7 @@ const SettingsScreen = () => {
                         }
                     />
                     <View style={styles.divider} />
-                    <Pressable onPress={() => Linking.openURL('https://github.com/mkamrul9/EchoRoute/blob/main/PRIVACY.md')}>
+                    <Pressable onPress={() => Linking.openURL('https://github.com/mkamrul9/ScoopCast/blob/main/PRIVACY.md')}>
                         <SettingsRow
                             icon="document-text-outline"
                             label="Privacy Policy"

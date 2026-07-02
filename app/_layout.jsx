@@ -50,7 +50,7 @@ function RootLayout() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0F0F13' }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0A0A12' }}>
       <SafeAreaProvider>
         <StatusBar style="light" />
         <Stack screenOptions={{ headerShown: false }}>

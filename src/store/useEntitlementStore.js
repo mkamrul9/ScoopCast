@@ -39,7 +39,7 @@ export const useEntitlementStore = create(
             // ── State ──────────────────────────────────────────────────────────
             isPro: false,
             isLoading: true,           // true until first RevenueCat check completes
-            activeProductId: null,     // e.g. 'echoroute_pro_monthly'
+            activeProductId: null,     // e.g. 'scoopcast_pro_monthly'
             expirationDate: null,      // ISO string or null
 
             // ── Actions ────────────────────────────────────────────────────────
@@ -79,7 +79,7 @@ export const useEntitlementStore = create(
             },
         }),
         {
-            name: 'echoroute-entitlements-v1',
+            name: 'scoopcast-entitlements-v1',
             storage: createJSONStorage(() => AsyncStorage),
             // Don't persist isLoading — always start fresh on boot
             partialize: (state) => ({

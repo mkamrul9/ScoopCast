@@ -22,7 +22,7 @@ class StorageService {
     constructor() {
         this.DATABASE_ID = 'ShelfieNativeAppDB'; // Matches our database target schema
         this.COLLECTION_ID = 'books';            // Shared system schema line
-        this.STORAGE_KEY = 'echoroute.sessions';
+        this.STORAGE_KEY = 'scoopcast.sessions';
 
         // Initialize primary local registry array
         if (!storage.getString(this.STORAGE_KEY)) {
@@ -118,7 +118,7 @@ class StorageService {
                 ID.unique(),
                 {
                     title: `Field Session - ${new Date(session.date).toLocaleDateString()}`,
-                    author: 'EchoRoute Field Agent',
+                    author: 'ScoopCast Field Agent',
                     description: JSON.stringify({
                         uri: session.uri,
                         duration: session.duration,

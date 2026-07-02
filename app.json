@@ -1,8 +1,8 @@
 {
   "expo": {
-    "name": "EchoRoute",
-    "slug": "EchoRoute",
-    "scheme": "echoroute",
+    "name": "ScoopCast",
+    "slug": "ScoopCast",
+    "scheme": "scoopcast",
     "version": "1.0.1",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -10,13 +10,13 @@
     "splash": {
       "image": "./assets/splash-icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#0F0F13"
+      "backgroundColor": "#0A0A12"
     },
     "ios": {
       "supportsTablet": false,
-      "bundleIdentifier": "com.echoroute.app",
+      "bundleIdentifier": "com.scoopcast.app",
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "EchoRoute requires continuous access to your microphone to capture high-fidelity field recordings and drop contextual timeline flags.",
+        "NSMicrophoneUsageDescription": "ScoopCast needs microphone access to capture high-fidelity audio recordings and drop real-time timeline markers.",
         "ITSAppUsesNonExemptEncryption": false
       },
       "UIBackgroundModes": [
@@ -27,9 +27,9 @@
       "versionCode": 2,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#0F0F13"
+        "backgroundColor": "#0A0A12"
       },
-      "package": "com.echoroute.app",
+      "package": "com.scoopcast.app",
       "enableProguardInReleaseBuilds": true,
       "permissions": [
         "RECORD_AUDIO",
@@ -49,3 +49,4 @@
     }
   }
 }
+

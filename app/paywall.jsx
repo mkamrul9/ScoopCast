@@ -136,9 +136,9 @@ export default function PaywallScreen() {
                     <View style={styles.hero}>
                         <View style={styles.heroBadge}>
                             <Ionicons name="sparkles" size={14} color={THEME.bg} />
-                            <Text style={styles.heroBadgeText}>EchoRoute Pro</Text>
+                            <Text style={styles.heroBadgeText}>ScoopCast Pro</Text>
                         </View>
-                        <Text style={styles.heroTitle}>Unlock Your{'\n'}Full Recording Studio</Text>
+                        <Text style={styles.heroTitle}>Unlock Your{'\n'}Full ScoopCast Studio</Text>
                         <Text style={styles.heroSubtitle}>
                             AI transcription, unlimited recordings, cloud backup — everything a serious field recorder needs.
                         </Text>

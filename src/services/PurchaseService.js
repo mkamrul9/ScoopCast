@@ -27,8 +27,8 @@ import { crashReporter } from './CrashReportingService';
 
 // ── Product IDs — must match exactly what you create in App Store Connect / Play Console
 export const PRODUCTS = {
-    PRO_MONTHLY: 'echoroute_pro_monthly',   // $4.99/month
-    PRO_ANNUAL: 'echoroute_pro_annual',      // $34.99/year (~$2.92/month)
+    PRO_MONTHLY: 'scoopcast_pro_monthly',   // $4.99/month
+    PRO_ANNUAL: 'scoopcast_pro_annual',      // $34.99/year (~$2.92/month)
 };
 
 class PurchaseService {

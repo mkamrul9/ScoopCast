@@ -1,12 +1,11 @@
 // app/(tabs)/index.jsx  →  Tab 1: Studio
-
-// Dedicated exclusively to the recording UI.
-// The stage NEVER shrinks, shifts, or reflows because the sessions list
-// is now owned by the global Zustand store — not local component state.
+//
+// ScoopCast recording console — fully rebranded with the new purple theme.
+// Shows "X sessions remaining" for free users so they always know their limit.
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-    StyleSheet, Text, View, Pressable,
+    StyleSheet, Text, View, Pressable, Animated,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -23,9 +22,11 @@ import { useSessionStore } from '../../src/store/useSessionStore';
 import { Toast } from '../../src/components/Toast';
 import { useFeatureGate } from '../../src/hooks/useFeatureGate';
 import { analytics } from '../../src/services/AnalyticsService';
+import { FREE_LIMITS } from '../../src/store/useEntitlementStore';
+import { useEntitlementStore } from '../../src/store/useEntitlementStore';
 
 // ─────────────────────────────────────────────────────────────────────────────
-// Studio Screen — RecordingConsole
+// Studio Screen
 // ─────────────────────────────────────────────────────────────────────────────
 const StudioScreen = () => {
     const {
@@ -36,15 +37,31 @@ const StudioScreen = () => {
         stopRecording,
     } = useAudioRecorder();
 
-    // Global store action — saving a session notifies the Library tab instantly
     const addSession = useSessionStore((state) => state.addSession);
+    const sessionCount = useSessionStore((state) => state.sessions.length);
+    const isPro = useEntitlementStore((state) => state.isPro);
 
-    // Feature gate — blocks save when free user has hit 5 sessions
     const { allowed: canSaveSession, showPaywall } = useFeatureGate('sessions');
 
     const [markers, setMarkers] = useState([]);
-    // Local UI state only — toast visibility never needs to be global
     const [toastVisible, setToastVisible] = useState(false);
+
+    // Pulse animation for the recording ring
+    const pulseAnim = useMemo(() => new Animated.Value(1), []);
+    useEffect(() => {
+        if (isRecording) {
+            const loop = Animated.loop(
+                Animated.sequence([
+                    Animated.timing(pulseAnim, { toValue: 1.18, duration: 900, useNativeDriver: true }),
+                    Animated.timing(pulseAnim, { toValue: 1, duration: 900, useNativeDriver: true }),
+                ])
+            );
+            loop.start();
+            return () => loop.stop();
+        } else {
+            pulseAnim.setValue(1);
+        }
+    }, [isRecording, pulseAnim]);
 
     // Initialize audio hardware on mount
     useEffect(() => {
@@ -54,7 +71,6 @@ const StudioScreen = () => {
         initHardware();
     }, []);
 
-    // ── formatTime ────────────────────────────────────────────────────────────
     const formatTime = useCallback((millis) => {
         const totalSeconds = Math.floor(millis / 1000);
         const minutes = Math.floor(totalSeconds / 60);
@@ -62,30 +78,24 @@ const StudioScreen = () => {
         return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
     }, []);
 
-    // ── handleStart ──────────────────────────────────────────────────────────────
-    // Clears any leftover markers from the previous session before starting
     const handleStart = useCallback(async () => {
         setMarkers([]);
-        // Medium impact = the satisfying "thunk" of pressing a physical record button
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         analytics.recordingStarted();
         await startRecording();
     }, [startRecording]);
 
-    // ── addMarker ──────────────────────────────────────────────────────────────
     const addMarker = useCallback(() => {
         if (isRecording) {
             setMarkers((prev) => [
                 { id: Date.now().toString(), time: durationMillis, label: 'Highlight Flag' },
                 ...prev,
             ]);
-            // Light snappy impact = the feel of a pin being dropped on a timeline
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             analytics.markerAdded({ durationMs: durationMillis });
         }
     }, [isRecording, durationMillis]);
 
-    // ── doubleTapGesture ──────────────────────────────────────────────────────
     const doubleTapGesture = useMemo(() =>
         Gesture.Tap()
             .numberOfTaps(2)
@@ -94,16 +104,11 @@ const StudioScreen = () => {
         [addMarker]
     );
 
-    // ── handleStop ──────────────────────────────────────────────────────────────
     const handleStop = useCallback(async () => {
         const sessionData = await stopRecording();
         if (sessionData) {
             analytics.recordingStopped({ durationMs: sessionData.duration, markerCount: markers.length });
 
-            // ── FREE TIER GATE ────────────────────────────────────────────────
-            // If the user has reached their free session limit, show the paywall
-            // instead of saving. The recording data is discarded (same as tapping
-            // Stop then deciding not to keep it — no user expectation violated).
             if (!canSaveSession) {
                 showPaywall();
                 setMarkers([]);
@@ -111,9 +116,6 @@ const StudioScreen = () => {
             }
 
             const sessionId = Date.now().toString();
-
-            // Move the file out of the volatile cache into permanent document storage.
-            // Without this, the OS wipes the file the next time RAM is low.
             const safeUri = await makeAudioPermanent(sessionData.uri, sessionId);
 
             const newSessionRecord = {
@@ -125,39 +127,67 @@ const StudioScreen = () => {
                 name: `Session ${new Date().toLocaleTimeString()}`,
             };
 
-            // Persist to AsyncStorage AND update the global Zustand store
-            // so the Library tab sees the new session without a full re-fetch.
             addSession(newSessionRecord);
-
-            setMarkers([]); // Reset markers for the next recording
-            setToastVisible(true); // Trigger the drop-down notification
-
-            // Apple-grade success taptic — two short pulses with distinct character
+            setMarkers([]);
+            setToastVisible(true);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
     }, [stopRecording, markers, addSession, canSaveSession, showPaywall]);
 
-
+    // Sessions remaining badge (free users only)
+    const sessionsLeft = FREE_LIMITS.MAX_SESSIONS - sessionCount;
+    const showLimit = !isPro && sessionsLeft <= FREE_LIMITS.MAX_SESSIONS;
 
     return (
         <SafeAreaView style={styles.container}>
 
-            {/* Drop-down toast — lives outside the stage so it overlaps everything */}
             <Toast
-                message="Session saved to Library"
+                message="Scoop saved to Library ✓"
                 visible={toastVisible}
                 onHide={() => setToastVisible(false)}
             />
 
             {/* Header */}
             <View style={styles.header}>
-                <Text style={styles.appTitle}>EchoRoute</Text>
-                <Text style={styles.appSubtitle}>Studio</Text>
+                <View style={styles.headerLeft}>
+                    <View style={styles.logoMark}>
+                        <Ionicons name="radio" size={16} color={THEME.bg} />
+                    </View>
+                    <View>
+                        <Text style={styles.appTitle}>ScoopCast</Text>
+                        <Text style={styles.appSubtitle}>Studio</Text>
+                    </View>
+                </View>
+                {showLimit && !isRecording && (
+                    <Pressable onPress={showPaywall} style={[
+                        styles.limitBadge,
+                        sessionsLeft <= 1 && styles.limitBadgeDanger,
+                    ]}>
+                        <Ionicons
+                            name="layers-outline"
+                            size={12}
+                            color={sessionsLeft <= 1 ? THEME.danger : THEME.subText}
+                        />
+                        <Text style={[
+                            styles.limitText,
+                            sessionsLeft <= 1 && styles.limitTextDanger,
+                        ]}>
+                            {sessionsLeft <= 0 ? 'Limit reached' : `${sessionsLeft} left`}
+                        </Text>
+                    </Pressable>
+                )}
+                {isPro && (
+                    <View style={styles.proBadge}>
+                        <Text style={styles.proBadgeText}>✦ PRO</Text>
+                    </View>
+                )}
             </View>
 
-            {/* Main Gesture Stage — statically flexed, never shrinks */}
+            {/* Main Gesture Stage */}
             <GestureDetector gesture={doubleTapGesture}>
-                <View style={styles.stage}>
+                <View style={[styles.stage, isRecording && styles.stageActive]}>
+
+                    {/* Timer */}
                     <Text style={[styles.timer, isRecording && styles.timerActive]}>
                         {formatTime(durationMillis)}
                     </Text>
@@ -168,16 +198,28 @@ const StudioScreen = () => {
                     />
 
                     <Text style={styles.helperText}>
-                        {isRecording ? 'Double-tap anywhere to drop a marker' : 'Ready to record'}
+                        {isRecording
+                            ? 'Double-tap anywhere to drop a flag'
+                            : sessionCount === 0
+                                ? 'Tap to record your first scoop'
+                                : 'Ready to record'}
                     </Text>
                 </View>
             </GestureDetector>
 
-            {/* Marker Timeline — shows during recording, springs in with LayoutAnimation */}
+            {/* Marker Timeline */}
             {isRecording && <MarkerTimeline markers={markers} />}
 
-            {/* Control Deck — anchored above the tab bar */}
+            {/* Control Deck */}
             <View style={styles.controlDeck}>
+                {/* Pulse ring */}
+                {isRecording && (
+                    <Animated.View style={[
+                        styles.pulseRing,
+                        { transform: [{ scale: pulseAnim }] },
+                    ]} />
+                )}
+
                 <Pressable
                     testID="recordButton"
                     style={[styles.recordButton, isRecording && styles.recordingButtonActive]}
@@ -186,15 +228,16 @@ const StudioScreen = () => {
                     accessibilityRole="button"
                 >
                     {isRecording ? (
-                        <Ionicons name="square" size={32} color="#FFF" />
+                        <Ionicons name="square" size={28} color="#FFF" />
                     ) : (
-                        <Ionicons name="mic" size={36} color={THEME.bg} />
+                        <Ionicons name="mic" size={34} color="#FFF" />
                     )}
                 </Pressable>
+
                 {isRecording && (
                     <View style={styles.recordingIndicator}>
                         <View style={styles.recordingDot} />
-                        <Text style={styles.recordingLabel}>REC</Text>
+                        <Text style={styles.recordingLabel}>REC · {markers.length} flags</Text>
                     </View>
                 )}
             </View>
@@ -206,53 +249,96 @@ const StudioScreen = () => {
 export default React.memo(StudioScreen);
 
 // ─────────────────────────────────────────────────────────────────────────────
-// DESIGN SYSTEM
+// STYLES
 // ─────────────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: THEME.bg },
-    header: { paddingHorizontal: 20, paddingTop: 20, paddingBottom: 10 },
-    appTitle: { fontSize: 28, fontWeight: '900', color: THEME.text, letterSpacing: 1 },
-    appSubtitle: {
-        fontSize: 12, color: THEME.primary, fontWeight: '700',
-        textTransform: 'uppercase', letterSpacing: 2, marginTop: 2,
+
+    // Header
+    header: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12,
     },
+    headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+    logoMark: {
+        width: 32, height: 32, borderRadius: 10, backgroundColor: THEME.primary,
+        justifyContent: 'center', alignItems: 'center',
+    },
+    appTitle: { fontSize: 22, fontWeight: '900', color: THEME.text, letterSpacing: 0.5 },
+    appSubtitle: {
+        fontSize: 10, color: THEME.primary, fontWeight: '700',
+        textTransform: 'uppercase', letterSpacing: 2, marginTop: 1,
+    },
+
+    // Limit badge (free users)
+    limitBadge: {
+        flexDirection: 'row', alignItems: 'center', gap: 4,
+        backgroundColor: THEME.surface, borderRadius: 100,
+        paddingHorizontal: 10, paddingVertical: 5,
+        borderWidth: 1, borderColor: THEME.border,
+    },
+    limitBadgeDanger: { borderColor: THEME.danger + '50', backgroundColor: THEME.danger + '10' },
+    limitText: { fontSize: 11, color: THEME.subText, fontWeight: '700' },
+    limitTextDanger: { color: THEME.danger },
+
+    // Pro badge
+    proBadge: {
+        backgroundColor: THEME.gold + '20', borderRadius: 100,
+        paddingHorizontal: 10, paddingVertical: 5,
+        borderWidth: 1, borderColor: THEME.gold + '40',
+    },
+    proBadgeText: { fontSize: 11, color: THEME.gold, fontWeight: '800', letterSpacing: 1 },
+
+    // Stage
     stage: {
         flex: 1,
-        marginHorizontal: 20,
+        marginHorizontal: 16,
         backgroundColor: THEME.surface,
-        borderRadius: 24,
+        borderRadius: 28,
         justifyContent: 'center',
         alignItems: 'center',
         borderWidth: 1,
-        borderColor: '#2A2A35',
+        borderColor: THEME.border,
         overflow: 'hidden',
+    },
+    stageActive: {
+        borderColor: THEME.primary + '40',
+        backgroundColor: THEME.surface,
     },
     timer: {
         fontSize: 64, fontWeight: '200', color: THEME.subText,
-        fontVariant: ['tabular-nums'],
+        fontVariant: ['tabular-nums'], letterSpacing: -2,
     },
-    timerActive: { color: THEME.text, fontWeight: '400' },
-    helperText: { color: THEME.subText, marginTop: 24, fontSize: 14 },
+    timerActive: { color: THEME.text, fontWeight: '300' },
+    helperText: { color: THEME.subText, marginTop: 20, fontSize: 13, letterSpacing: 0.2 },
+
+    // Control deck
     controlDeck: {
-        height: 120, justifyContent: 'center', alignItems: 'center', paddingBottom: 100,
+        height: 130, justifyContent: 'center', alignItems: 'center', paddingBottom: 100,
+    },
+    pulseRing: {
+        position: 'absolute',
+        width: 96, height: 96, borderRadius: 48,
+        backgroundColor: THEME.danger + '18',
+        borderWidth: 1.5, borderColor: THEME.danger + '30',
     },
     recordButton: {
-        width: 80, height: 80, borderRadius: 40, backgroundColor: THEME.primary,
+        width: 72, height: 72, borderRadius: 36,
+        backgroundColor: THEME.primary,
         justifyContent: 'center', alignItems: 'center',
         shadowColor: THEME.primary, shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.4, shadowRadius: 16, elevation: 10,
+        shadowOpacity: 0.45, shadowRadius: 20, elevation: 12,
     },
     recordingButtonActive: {
         backgroundColor: THEME.danger, shadowColor: THEME.danger,
-        transform: [{ scale: 0.95 }],
     },
     recordingIndicator: {
-        flexDirection: 'row', alignItems: 'center', marginTop: 12, gap: 6,
+        flexDirection: 'row', alignItems: 'center', marginTop: 14, gap: 6,
     },
     recordingDot: {
-        width: 8, height: 8, borderRadius: 4, backgroundColor: THEME.danger,
+        width: 6, height: 6, borderRadius: 3, backgroundColor: THEME.danger,
     },
     recordingLabel: {
-        color: THEME.danger, fontSize: 11, fontWeight: '800', letterSpacing: 2,
+        color: THEME.danger, fontSize: 11, fontWeight: '800', letterSpacing: 1.5,
     },
 });
