@@ -30,6 +30,7 @@
         "backgroundColor": "#0F0F13"
       },
       "package": "com.echoroute.app",
+      "enableProguardInReleaseBuilds": true,
       "permissions": [
         "RECORD_AUDIO",
         "MODIFY_AUDIO_SETTINGS",

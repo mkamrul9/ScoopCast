@@ -7,19 +7,22 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
     StyleSheet, Text, View, Pressable,
-    Vibration,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
 import { Ionicons } from '@expo/vector-icons';
+import * as Haptics from 'expo-haptics';
 
 import { useAudioRecorder } from '../../src/hooks/useAudioRecorder';
 import { audioSessionManager } from '../../src/services/AudioSessionService';
 import { SkiaWaveform } from '../../src/components/SkiaWaveform';
 import { MarkerTimeline } from '../../src/components/MarkerTimeline';
+import { makeAudioPermanent } from '../../src/services/FileManager';
 import { THEME } from '../../src/constants/theme';
 import { useSessionStore } from '../../src/store/useSessionStore';
 import { Toast } from '../../src/components/Toast';
+import { useFeatureGate } from '../../src/hooks/useFeatureGate';
+import { analytics } from '../../src/services/AnalyticsService';
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Studio Screen — RecordingConsole
@@ -35,6 +38,9 @@ const StudioScreen = () => {
 
     // Global store action — saving a session notifies the Library tab instantly
     const addSession = useSessionStore((state) => state.addSession);
+
+    // Feature gate — blocks save when free user has hit 5 sessions
+    const { allowed: canSaveSession, showPaywall } = useFeatureGate('sessions');
 
     const [markers, setMarkers] = useState([]);
     // Local UI state only — toast visibility never needs to be global
@@ -56,21 +62,26 @@ const StudioScreen = () => {
         return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
     }, []);
 
-    // ── handleStart ───────────────────────────────────────────────────────────
+    // ── handleStart ──────────────────────────────────────────────────────────────
     // Clears any leftover markers from the previous session before starting
     const handleStart = useCallback(async () => {
         setMarkers([]);
+        // Medium impact = the satisfying "thunk" of pressing a physical record button
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+        analytics.recordingStarted();
         await startRecording();
     }, [startRecording]);
 
-    // ── addMarker ─────────────────────────────────────────────────────────────
+    // ── addMarker ──────────────────────────────────────────────────────────────
     const addMarker = useCallback(() => {
         if (isRecording) {
             setMarkers((prev) => [
                 { id: Date.now().toString(), time: durationMillis, label: 'Highlight Flag' },
                 ...prev,
             ]);
-            Vibration.vibrate(100);
+            // Light snappy impact = the feel of a pin being dropped on a timeline
+            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+            analytics.markerAdded({ durationMs: durationMillis });
         }
     }, [isRecording, durationMillis]);
 
@@ -83,28 +94,48 @@ const StudioScreen = () => {
         [addMarker]
     );
 
-    // ── handleStop ────────────────────────────────────────────────────────────
+    // ── handleStop ──────────────────────────────────────────────────────────────
     const handleStop = useCallback(async () => {
         const sessionData = await stopRecording();
         if (sessionData) {
+            analytics.recordingStopped({ durationMs: sessionData.duration, markerCount: markers.length });
+
+            // ── FREE TIER GATE ────────────────────────────────────────────────
+            // If the user has reached their free session limit, show the paywall
+            // instead of saving. The recording data is discarded (same as tapping
+            // Stop then deciding not to keep it — no user expectation violated).
+            if (!canSaveSession) {
+                showPaywall();
+                setMarkers([]);
+                return;
+            }
+
+            const sessionId = Date.now().toString();
+
+            // Move the file out of the volatile cache into permanent document storage.
+            // Without this, the OS wipes the file the next time RAM is low.
+            const safeUri = await makeAudioPermanent(sessionData.uri, sessionId);
+
             const newSessionRecord = {
-                id: Date.now().toString(),
-                uri: sessionData.uri,
+                id: sessionId,
+                uri: safeUri,
                 duration: sessionData.duration,
                 markers: [...markers],
                 date: new Date().toISOString(),
                 name: `Session ${new Date().toLocaleTimeString()}`,
             };
 
-            // Persist to StorageService AND update the global Zustand store
+            // Persist to AsyncStorage AND update the global Zustand store
             // so the Library tab sees the new session without a full re-fetch.
             addSession(newSessionRecord);
 
             setMarkers([]); // Reset markers for the next recording
             setToastVisible(true); // Trigger the drop-down notification
-            Vibration.vibrate([50, 50]); // Double-pulse haptic feedback
+
+            // Apple-grade success taptic — two short pulses with distinct character
+            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
-    }, [stopRecording, markers, addSession]);
+    }, [stopRecording, markers, addSession, canSaveSession, showPaywall]);
 
 
 

@@ -1,62 +1,73 @@
 // src/store/useSessionStore.js
 //
-// Global atomic state for recording sessions using Zustand.
-// This eliminates the React Context re-render bottleneck:
-//   - The Studio tab can write a new session without re-rendering itself.
-//   - The Library tab subscribes only to `sessions` and updates instantly.
+// Global atomic state for recording sessions using Zustand + persist middleware.
 //
-// NOTE: StorageService uses an in-memory Map, so `sessions` is initialized
-// to [] and populated lazily on first library focus via `loadSessions()`.
+// WHY ASYNCSTORAGE INSTEAD OF THE OLD StorageService IN-MEMORY MAP:
+//   The old StorageService used a plain JavaScript Map() in RAM.
+//   Every app restart wiped it completely. AsyncStorage writes JSON to the
+//   device's permanent SQLite-backed key-value store, so sessions survive
+//   restarts, backgrounding, and OS cache wipes indefinitely.
+//
+// HOW PERSIST WORKS:
+//   On first mount Zustand reads the stored JSON from AsyncStorage and
+//   hydrates the store automatically — no manual loadSessions() call needed.
+//   On every set() call, Zustand serialises the state back to AsyncStorage.
 
 import { create } from 'zustand';
-import { storageManager } from '../services/StorageService';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export const useSessionStore = create((set) => ({
-    // ── State ─────────────────────────────────────────────────────────────────
-    sessions: [],
+export const useSessionStore = create(
+    persist(
+        (set) => ({
+            // ── State ─────────────────────────────────────────────────────────
+            sessions: [],
 
-    // ── Actions ───────────────────────────────────────────────────────────────
+            // ── Actions ───────────────────────────────────────────────────────
 
-    /**
-     * Loads all sessions from the StorageService into global state.
-     * Call this inside `useFocusEffect` on the Library tab so the list
-     * is always fresh when the user switches to it.
-     */
-    loadSessions: () => {
-        const loaded = storageManager.getAllLocalSessions();
-        set({ sessions: loaded });
-    },
+            /**
+             * Prepends a new session to the list and persists to AsyncStorage.
+             * Called by Studio immediately after the file is moved to permanent storage.
+             *
+             * @param {Object} newSession - { id, uri, duration, markers, date, name }
+             */
+            addSession: (newSession) => {
+                set((state) => ({
+                    sessions: [newSession, ...state.sessions],
+                }));
+            },
 
-    /**
-     * Saves a new session to StorageService and pushes it into global state.
-     * The Library tab will instantly reflect the change without a re-fetch.
-     *
-     * @param {Object} newSession - { id, uri, duration, markers, date, name }
-     */
-    addSession: (newSession) => {
-        const updatedSessions = storageManager.saveSessionLocally(newSession);
-        set({ sessions: updatedSessions });
-    },
+            /**
+             * Renames a session by id and persists the change.
+             * The `name` field is used throughout (Library card, Settings count).
+             *
+             * @param {string} sessionId
+             * @param {string} newName
+             */
+            renameSession: (sessionId, newName) => {
+                set((state) => ({
+                    sessions: state.sessions.map((s) =>
+                        s.id === sessionId ? { ...s, name: newName } : s
+                    ),
+                }));
+            },
 
-    /**
-     * Renames a session both in StorageService and in global state.
-     *
-     * @param {string} sessionId
-     * @param {string} newName
-     */
-    renameSession: (sessionId, newName) => {
-        const updatedSessions = storageManager.renameSession(sessionId, newName);
-        set({ sessions: updatedSessions });
-    },
-
-    /**
-     * Deletes a session from StorageService and removes it from global state.
-     * Always gate this behind biometric authentication before calling.
-     *
-     * @param {string} sessionId
-     */
-    deleteSession: (sessionId) => {
-        const updatedSessions = storageManager.deleteSession(sessionId);
-        set({ sessions: updatedSessions });
-    },
-}));
+            /**
+             * Removes a session from the store by id and persists the change.
+             * The caller is responsible for deleting the actual audio file via
+             * deletePermanentFile() before calling this.
+             *
+             * @param {string} sessionId
+             */
+            deleteSession: (sessionId) => {
+                set((state) => ({
+                    sessions: state.sessions.filter((s) => s.id !== sessionId),
+                }));
+            },
+        }),
+        {
+            name: 'echoroute-sessions-v1', // AsyncStorage key — bump suffix to wipe old data on schema changes
+            storage: createJSONStorage(() => AsyncStorage),
+        }
+    )
+);

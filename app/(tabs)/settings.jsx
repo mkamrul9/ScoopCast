@@ -1,19 +1,30 @@
 // app/(tabs)/settings.jsx  →  Tab 3: Settings
 //
 // User preferences, audio quality, and storage management.
-// Fully functional toggles with persistent state via StorageService.
+// All toggles persist to AsyncStorage so they survive app restarts.
 
-import React, { useState, useCallback } from 'react';
+import React, { useState, useCallback, useEffect } from 'react';
 import {
     StyleSheet, Text, View, Switch,
-    Pressable, ScrollView, Alert,
+    Pressable, ScrollView, Alert, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { THEME } from '../../src/constants/theme';
 import { storageManager } from '../../src/services/StorageService';
 import { useSessionStore } from '../../src/store/useSessionStore';
+import { useEntitlementStore } from '../../src/store/useEntitlementStore';
 import { requireBiometricUnlock } from '../../src/utils/Biometrics';
+
+// AsyncStorage keys for settings persistence
+const SETTINGS_KEY = 'echoroute_settings_v1';
+const DEFAULT_SETTINGS = {
+    highQuality: true,
+    biometricDelete: true,
+    backgroundAudio: true,
+};
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Sub-components
@@ -41,17 +52,54 @@ const SettingsRow = ({ icon, label, sublabel, right }) => (
 // SettingsScreen
 // ─────────────────────────────────────────────────────────────────────────────
 const SettingsScreen = () => {
-    // Audio quality: HIGH (default) or LOW
-    const [highQuality, setHighQuality] = useState(true);
-    // Whether biometric confirmation is required for deletes (always recommended)
-    const [biometricDelete, setBiometricDelete] = useState(true);
-    // Background audio (persist recording when app is backgrounded)
-    const [backgroundAudio, setBackgroundAudio] = useState(true);
+    const router = useRouter();
+    const isPro = useEntitlementStore((state) => state.isPro);
+
+    // ── Settings state — initialised from AsyncStorage on mount ───────────────
+    const [highQuality, setHighQuality] = useState(DEFAULT_SETTINGS.highQuality);
+    const [biometricDelete, setBiometricDelete] = useState(DEFAULT_SETTINGS.biometricDelete);
+    const [backgroundAudio, setBackgroundAudio] = useState(DEFAULT_SETTINGS.backgroundAudio);
 
     // Subscribe to the global sessions array so the count stays live
-    // (e.g. after Studio records a new session, this updates instantly)
     const sessions = useSessionStore((state) => state.sessions);
     const sessionCount = sessions.length;
+
+    // ── Load persisted settings on first mount ────────────────────────────────
+    useEffect(() => {
+        AsyncStorage.getItem(SETTINGS_KEY).then((raw) => {
+            if (!raw) return;
+            try {
+                const saved = JSON.parse(raw);
+                if (saved.highQuality !== undefined) setHighQuality(saved.highQuality);
+                if (saved.biometricDelete !== undefined) setBiometricDelete(saved.biometricDelete);
+                if (saved.backgroundAudio !== undefined) setBackgroundAudio(saved.backgroundAudio);
+            } catch (_) { /* ignore parse errors, fall back to defaults */ }
+        });
+    }, []);
+
+    // ── Persist a setting change immediately ─────────────────────────────────
+    const persist = useCallback(async (key, value) => {
+        try {
+            const raw = await AsyncStorage.getItem(SETTINGS_KEY);
+            const current = raw ? JSON.parse(raw) : { ...DEFAULT_SETTINGS };
+            await AsyncStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...current, [key]: value }));
+        } catch (_) { /* non-fatal */ }
+    }, []);
+
+    const handleHighQuality = useCallback((val) => {
+        setHighQuality(val);
+        persist('highQuality', val);
+    }, [persist]);
+
+    const handleBiometricDelete = useCallback((val) => {
+        setBiometricDelete(val);
+        persist('biometricDelete', val);
+    }, [persist]);
+
+    const handleBackgroundAudio = useCallback((val) => {
+        setBackgroundAudio(val);
+        persist('backgroundAudio', val);
+    }, [persist]);
 
     // ── Clear all sessions (biometric-gated) ─────────────────────────────────
     const handleClearStorage = useCallback(async () => {
@@ -92,17 +140,33 @@ const SettingsScreen = () => {
                 showsVerticalScrollIndicator={false}
                 contentContainerStyle={styles.scrollContent}
             >
+                {/* Upgrade banner — only shown to free users */}
+                {!isPro && (
+                    <Pressable onPress={() => router.push('/paywall')}>
+                        <View style={styles.proBanner}>
+                            <View style={styles.proBannerLeft}>
+                                <Ionicons name="sparkles" size={20} color={THEME.bg} />
+                                <View>
+                                    <Text style={styles.proBannerTitle}>Upgrade to Pro</Text>
+                                    <Text style={styles.proBannerSub}>AI transcription · Cloud sync · Unlimited</Text>
+                                </View>
+                            </View>
+                            <Ionicons name="chevron-forward" size={18} color={THEME.bg} />
+                        </View>
+                    </Pressable>
+                )}
+
                 {/* Audio Quality */}
                 <SectionHeader title="Audio" />
                 <View style={styles.group}>
                     <SettingsRow
                         icon="radio-outline"
                         label="High Quality Recording"
-                        sublabel="192kHz sample rate · ~5MB/min"
+                        sublabel={isPro ? '192kHz sample rate · ~5MB/min' : '96kHz (192kHz with Pro)'}
                         right={
                             <Switch
                                 value={highQuality}
-                                onValueChange={setHighQuality}
+                                onValueChange={handleHighQuality}
                                 trackColor={{ false: '#2A2A35', true: THEME.primary }}
                                 thumbColor="#FFF"
                             />
@@ -116,7 +180,7 @@ const SettingsScreen = () => {
                         right={
                             <Switch
                                 value={backgroundAudio}
-                                onValueChange={setBackgroundAudio}
+                                onValueChange={handleBackgroundAudio}
                                 trackColor={{ false: '#2A2A35', true: THEME.primary }}
                                 thumbColor="#FFF"
                             />
@@ -134,7 +198,7 @@ const SettingsScreen = () => {
                         right={
                             <Switch
                                 value={biometricDelete}
-                                onValueChange={setBiometricDelete}
+                                onValueChange={handleBiometricDelete}
                                 trackColor={{ false: '#2A2A35', true: THEME.primary }}
                                 thumbColor="#FFF"
                             />
@@ -172,7 +236,7 @@ const SettingsScreen = () => {
                     <SettingsRow
                         icon="information-circle-outline"
                         label="EchoRoute"
-                        sublabel="Field Audio Workspace · v1.0.0"
+                        sublabel={`Field Audio Workspace · v1.0.1 · ${isPro ? '✦ Pro' : 'Free'}`}
                         right={null}
                     />
                     <View style={styles.divider} />
@@ -184,6 +248,17 @@ const SettingsScreen = () => {
                             <Ionicons name="checkmark-circle" size={18} color={THEME.primary} />
                         }
                     />
+                    <View style={styles.divider} />
+                    <Pressable onPress={() => Linking.openURL('https://github.com/mkamrul9/EchoRoute/blob/main/PRIVACY.md')}>
+                        <SettingsRow
+                            icon="document-text-outline"
+                            label="Privacy Policy"
+                            sublabel="How we handle your data"
+                            right={
+                                <Ionicons name="open-outline" size={16} color={THEME.subText} />
+                            }
+                        />
+                    </Pressable>
                 </View>
 
             </ScrollView>
@@ -230,4 +305,17 @@ const styles = StyleSheet.create({
         paddingHorizontal: 8, paddingVertical: 2, borderRadius: 100,
         overflow: 'hidden',
     },
+    // Pro upgrade banner
+    proBanner: {
+        flexDirection: 'row',
+        alignItems: 'center',
+        justifyContent: 'space-between',
+        backgroundColor: THEME.primary,
+        borderRadius: 16,
+        padding: 16,
+        marginBottom: 4,
+    },
+    proBannerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+    proBannerTitle: { color: THEME.bg, fontSize: 15, fontWeight: '800' },
+    proBannerSub: { color: THEME.bg + 'CC', fontSize: 11, marginTop: 2 },
 });

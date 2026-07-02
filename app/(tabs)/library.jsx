@@ -9,9 +9,11 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Audio } from 'expo-av';
+import * as Haptics from 'expo-haptics';
 
 import { THEME } from '../../src/constants/theme';
 import { useSessionStore } from '../../src/store/useSessionStore';
+import { deletePermanentFile } from '../../src/services/FileManager';
 import { requireBiometricUnlock } from '../../src/utils/Biometrics';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -145,23 +147,20 @@ SessionCard.displayName = 'SessionCard';
 // LibraryScreen
 // ─────────────────────────────────────────────────────────────────────────────
 const LibraryScreen = () => {
-    // Subscribe to the global sessions array — updates instantly when Studio saves
+    // Subscribe to the global sessions array — persisted via AsyncStorage, auto-hydrated on mount
     const sessions = useSessionStore((state) => state.sessions);
-    const loadSessions = useSessionStore((state) => state.loadSessions);
     const storeRenameSession = useSessionStore((state) => state.renameSession);
     const storeDeleteSession = useSessionStore((state) => state.deleteSession);
 
     const [playingId, setPlayingId] = useState(null);
-    const [renameTarget, setRenameTarget] = useState(null); // { id, name }
+    const [renameTarget, setRenameTarget] = useState(null); // { id, name, uri }
     const soundRef = useRef(null);
 
-    // ── useFocusEffect: sync StorageService → Zustand store on every tab visit ──
-    // This ensures sessions saved in Studio are visible even if the Library
-    // tab was mounted before the first session was recorded.
+    // ── useFocusEffect: stop playback when leaving this tab ───────────────────
+    // NOTE: With zustand/persist + AsyncStorage, the store auto-hydrates on mount.
+    // We no longer need loadSessions() here — persist handles it automatically.
     useFocusEffect(
         useCallback(() => {
-            loadSessions();
-
             // Cleanup: stop any active playback when leaving this tab
             return () => {
                 if (soundRef.current) {
@@ -171,7 +170,7 @@ const LibraryScreen = () => {
                     setPlayingId(null);
                 }
             };
-        }, [loadSessions])
+        }, [])
     );
 
     // ── Playback ──────────────────────────────────────────────────────────────
@@ -243,16 +242,18 @@ const LibraryScreen = () => {
 
     const handleRenameSave = useCallback((newName) => {
         if (!renameTarget) return;
-        // Update StorageService and global Zustand store in one call
+        // Update the Zustand store (persisted to AsyncStorage automatically)
         storeRenameSession(renameTarget.id, newName);
         setRenameTarget(null);
+        // Selection haptic = the subtle click of saving a text field
+        Haptics.selectionAsync();
     }, [renameTarget, storeRenameSession]);
 
     const handleRenameCancel = useCallback(() => setRenameTarget(null), []);
 
     // ── Delete (biometric-gated) ────────────────────────────────────────────────────
-    const handleDelete = useCallback(async (sessionId) => {
-        if (playingId === sessionId) await handleStop();
+    const handleDelete = useCallback(async (session) => {
+        if (playingId === session.id) await handleStop();
 
         const isVerified = await requireBiometricUnlock('delete this recording');
         if (!isVerified) {
@@ -260,8 +261,13 @@ const LibraryScreen = () => {
             return;
         }
 
-        // Delete from global Zustand store
-        storeDeleteSession(sessionId);
+        // Warning haptic = signals an irreversible destructive action
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+
+        // 1. Delete the actual .m4a bytes from permanent document storage
+        await deletePermanentFile(session.uri);
+        // 2. Remove the record from the Zustand store (AsyncStorage auto-updated)
+        storeDeleteSession(session.id);
     }, [playingId, handleStop, storeDeleteSession]);
 
     // ── FlatList helpers ──────────────────────────────────────────────────────
@@ -274,7 +280,7 @@ const LibraryScreen = () => {
             onPlay={() => handlePlay(item)}
             onStop={handleStop}
             onRename={() => handleRenamePress(item)}
-            onDelete={() => handleDelete(item.id)}
+            onDelete={() => handleDelete(item)}
         />
     ), [playingId, handlePlay, handleStop, handleRenamePress, handleDelete]);
 
