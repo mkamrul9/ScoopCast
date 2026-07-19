@@ -12,12 +12,14 @@
 import React, { useState, useCallback } from 'react';
 import {
     StyleSheet, Text, View, Pressable,
-    ScrollView, ActivityIndicator, Clipboard, Alert,
+    ScrollView, ActivityIndicator, Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
+import * as Clipboard from 'expo-clipboard';
+import * as FileSystem from 'expo-file-system';
+import * as Sharing from 'expo-sharing';
 import { THEME } from '../constants/theme';
 import { transcriptionService } from '../services/TranscriptionService';
-import { exportService } from '../services/ExportService';
 import { useEntitlementStore } from '../store/useEntitlementStore';
 
 // Format seconds → "0:00"
@@ -46,16 +48,34 @@ const TranscriptView = ({ session, onSeek }) => {
     }, [isPro, session]);
 
     // ── Copy transcript to clipboard ──────────────────────────────────────────
-    const handleCopy = useCallback(() => {
+    const handleCopy = useCallback(async () => {
         if (!transcript) return;
-        Clipboard.setString(transcript.text);
+        await Clipboard.setStringAsync(transcript.text);
         Alert.alert('Copied!', 'Full transcript copied to clipboard.');
     }, [transcript]);
 
-    // ── Export transcript as text file ─────────────────────────────────────────
+    // ── Export transcript as .txt file ────────────────────────────────────────
     const handleExportText = useCallback(async () => {
         if (!isPro || !transcript) return;
-        await exportService.shareM4A(session.uri, session.name); // placeholder
+        try {
+            const safeName = (session.name || 'transcript').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
+            const txtUri = `${FileSystem.cacheDirectory}${safeName}.txt`;
+            // Build a timestamped text export
+            const lines = transcript.segments.map(
+                (seg) => `[${fmtSec(seg.start)}]  ${seg.text}`
+            );
+            const fullText = `ScoopCast Transcript\n${session.name || ''}\n\n${lines.join('\n')}`;
+            await FileSystem.writeAsStringAsync(txtUri, fullText, {
+                encoding: FileSystem.EncodingType.UTF8,
+            });
+            await Sharing.shareAsync(txtUri, {
+                mimeType: 'text/plain',
+                dialogTitle: `Export transcript — "${session.name || 'recording'}"`,
+                UTI: 'public.plain-text',
+            });
+        } catch (err) {
+            Alert.alert('Export Failed', 'Could not export transcript. Please try again.');
+        }
     }, [isPro, transcript, session]);
 
     // ── Render states ──────────────────────────────────────────────────────────

@@ -165,14 +165,14 @@ export default function PaywallScreen() {
                         <View style={styles.planRow}>
                             <PlanButton
                                 label="Annual"
-                                price="$34.99 / yr"
+                                price={`${offerings.find((p) => p.identifier === PRODUCTS.PRO_ANNUAL)?.product?.priceString ?? '$34.99'} / yr`}
                                 badge="BEST VALUE"
                                 selected={selectedPlan === PRODUCTS.PRO_ANNUAL}
                                 onPress={() => setSelectedPlan(PRODUCTS.PRO_ANNUAL)}
                             />
                             <PlanButton
                                 label="Monthly"
-                                price="$4.99 / mo"
+                                price={`${offerings.find((p) => p.identifier === PRODUCTS.PRO_MONTHLY)?.product?.priceString ?? '$4.99'} / mo`}
                                 selected={selectedPlan === PRODUCTS.PRO_MONTHLY}
                                 onPress={() => setSelectedPlan(PRODUCTS.PRO_MONTHLY)}
                             />

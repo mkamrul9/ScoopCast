@@ -50,7 +50,7 @@ export function useAudioRecorder() {
             const permission = await Audio.requestPermissionsAsync();
             if (permission.status !== 'granted') {
                 console.error('[useAudioRecorder] Permission to access microphone was denied');
-                return;
+                return { permissionDenied: true };
             }
 
             const { recording: newRecording } = await Audio.Recording.createAsync(

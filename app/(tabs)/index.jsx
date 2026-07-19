@@ -5,7 +5,7 @@
 
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
-    StyleSheet, Text, View, Pressable, Animated,
+    StyleSheet, Text, View, Pressable, Animated, Alert, Linking,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GestureDetector, Gesture } from 'react-native-gesture-handler';
@@ -42,9 +42,11 @@ const StudioScreen = () => {
     const isPro = useEntitlementStore((state) => state.isPro);
 
     const { allowed: canSaveSession, showPaywall } = useFeatureGate('sessions');
+    const { allowed: canAddMarker, remaining: markersRemaining, showPaywall: showMarkerPaywall } = useFeatureGate('markers', { markerCount: markers.length });
 
     const [markers, setMarkers] = useState([]);
     const [toastVisible, setToastVisible] = useState(false);
+    const [toastMessage, setToastMessage] = useState('Scoop saved to Library ✓');
 
     // Pulse animation for the recording ring
     const pulseAnim = useMemo(() => new Animated.Value(1), []);
@@ -82,19 +84,41 @@ const StudioScreen = () => {
         setMarkers([]);
         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
         analytics.recordingStarted();
-        await startRecording();
+        const result = await startRecording();
+        if (result?.permissionDenied) {
+            Alert.alert(
+                'Microphone Access Required',
+                'ScoopCast needs microphone access to record. Please enable it in Settings.',
+                [
+                    { text: 'Not Now', style: 'cancel' },
+                    { text: 'Open Settings', onPress: () => Linking.openSettings() },
+                ]
+            );
+        }
     }, [startRecording]);
 
     const addMarker = useCallback(() => {
         if (isRecording) {
-            setMarkers((prev) => [
+            if (!canAddMarker) {
+                // Free marker limit reached — show the paywall
+                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+                showMarkerPaywall();
+                return;
+            }
+            const newMarkers = [
                 { id: Date.now().toString(), time: durationMillis, label: 'Highlight Flag' },
-                ...prev,
-            ]);
+                ...markers,
+            ];
+            setMarkers(newMarkers);
             Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
             analytics.markerAdded({ durationMs: durationMillis });
+            // Warn when only 1 marker slot remains on the free plan
+            if (markersRemaining === 1) {
+                setToastMessage('1 flag left on free plan');
+                setToastVisible(true);
+            }
         }
-    }, [isRecording, durationMillis]);
+    }, [isRecording, durationMillis, canAddMarker, showMarkerPaywall, markersRemaining, markers]);
 
     const doubleTapGesture = useMemo(() =>
         Gesture.Tap()
@@ -129,6 +153,7 @@ const StudioScreen = () => {
 
             addSession(newSessionRecord);
             setMarkers([]);
+            setToastMessage('Scoop saved to Library ✓');
             setToastVisible(true);
             Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         }
@@ -142,7 +167,7 @@ const StudioScreen = () => {
         <SafeAreaView style={styles.container}>
 
             <Toast
-                message="Scoop saved to Library ✓"
+                message={toastMessage}
                 visible={toastVisible}
                 onHide={() => setToastVisible(false)}
             />
