@@ -41,12 +41,12 @@ const StudioScreen = () => {
     const sessionCount = useSessionStore((state) => state.sessions.length);
     const isPro = useEntitlementStore((state) => state.isPro);
 
-    const { allowed: canSaveSession, showPaywall } = useFeatureGate('sessions');
-    const { allowed: canAddMarker, remaining: markersRemaining, showPaywall: showMarkerPaywall } = useFeatureGate('markers', { markerCount: markers.length });
-
     const [markers, setMarkers] = useState([]);
     const [toastVisible, setToastVisible] = useState(false);
     const [toastMessage, setToastMessage] = useState('Scoop saved to Library ✓');
+
+    const { allowed: canSaveSession, showPaywall } = useFeatureGate('sessions');
+    const { allowed: canAddMarker, remaining: markersRemaining, showPaywall: showMarkerPaywall } = useFeatureGate('markers', { markerCount: markers.length });
 
     // Pulse animation for the recording ring
     const pulseAnim = useMemo(() => new Animated.Value(1), []);
