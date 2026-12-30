@@ -1,76 +1,83 @@
 // Root layout for Expo Router.
-// GestureHandlerRootView + SafeAreaProvider must wrap the entire navigation
-// tree so that ALL child screens correctly respect top/bottom system insets
-// (status bar height, home indicator, gesture nav bar).
 //
-// BOOT SEQUENCE:
-//   1. Initialize crash reporting (Sentry) — catches crashes from frame 0
-//   2. Initialize analytics (PostHog)
-//   3. Initialize purchase service (RevenueCat) — syncs entitlements
-//   4. Check onboarding flag — routes to /onboarding on first launch
+// The splash screen stays up until saved data is loaded, the library is
+// repaired, so no half-loaded screen flashes past.
 
 import { useEffect, useState } from 'react';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack } from 'expo-router';
+import * as SplashScreen from 'expo-splash-screen';
+import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { StatusBar } from 'expo-status-bar';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { crashReporter } from '../src/services/CrashReportingService';
+
+import { FEATURES } from '../src/constants/features';
+import { THEME } from '../src/constants/theme';
 import { analytics } from '../src/services/AnalyticsService';
+import { crashReporter } from '../src/services/CrashReportingService';
+import { reconcileRecordings } from '../src/services/FileManager';
 import { purchaseService } from '../src/services/PurchaseService';
-import { ONBOARDING_KEY } from './onboarding';
+import { useSessionStore } from '../src/store/useSessionStore';
+import { useSettingsStore } from '../src/store/useSettingsStore';
 
-function RootLayout() {
-  const router = useRouter();
-  const segments = useSegments();
-  const [bootDone, setBootDone] = useState(false);
+SplashScreen.preventAutoHideAsync().catch(() => {});
 
-  useEffect(() => {
-    async function boot() {
-      // 1. Crash reporting — initialize first so subsequent errors are captured
-      crashReporter.init();
+const V1_ONBOARDING_KEY = 'scoopcast_onboarding_v1';
 
-      // 2. Analytics
-      analytics.init();
+const hydrated = (store) => new Promise((resolve) => {
+    if (store.persist.hasHydrated()) resolve();
+    else store.persist.onFinishHydration(() => resolve());
+});
 
-      // 3. IAP / entitlements
-      await purchaseService.init();
+async function boot() {
+    crashReporter.init();
+    analytics.init();
+    if (FEATURES.monetization) await purchaseService.init();
+    await Promise.all([hydrated(useSessionStore), hydrated(useSettingsStore)]);
 
-      // 4. Onboarding check
-      const onboardingDone = await AsyncStorage.getItem(ONBOARDING_KEY);
-      setBootDone(true);
-
-      if (!onboardingDone) {
-        // Use setTimeout to ensure the navigation tree is mounted before routing
-        setTimeout(() => router.replace('/onboarding'), 0);
-      }
+    const settings = useSettingsStore.getState();
+    if (!settings.onboarded && await AsyncStorage.getItem(V1_ONBOARDING_KEY)) {
+        settings.update({ onboarded: true });
     }
 
-    boot();
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+    const { sessions, setSessions } = useSessionStore.getState();
+    try {
+        setSessions(reconcileRecordings(sessions));
+    } catch (error) {
+        crashReporter.captureException(error, { source: 'reconcileRecordings' });
+    }
+}
 
-  return (
-    <GestureHandlerRootView style={{ flex: 1, backgroundColor: '#0A0A12' }}>
-      <SafeAreaProvider>
-        <StatusBar style="light" />
-        <Stack screenOptions={{ headerShown: false }}>
-          <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-          <Stack.Screen
-            name="onboarding"
-            options={{ headerShown: false, gestureEnabled: false }}
-          />
-          <Stack.Screen
-            name="paywall"
-            options={{
-              headerShown: false,
-              presentation: 'modal',
-              gestureEnabled: true,
-            }}
-          />
-        </Stack>
-      </SafeAreaProvider>
-    </GestureHandlerRootView>
-  );
+function RootLayout() {
+    const [ready, setReady] = useState(false);
+
+    useEffect(() => {
+        boot()
+            .catch((error) => crashReporter.captureException(error, { source: 'boot' }))
+            .finally(() => {
+                setReady(true);
+                SplashScreen.hideAsync().catch(() => {});
+            });
+    }, []);
+
+    if (!ready) return null;
+
+    return (
+        <GestureHandlerRootView style={{ flex: 1, backgroundColor: THEME.bg }}>
+            <SafeAreaProvider>
+                <StatusBar style="light" />
+                <Stack
+                    screenOptions={{ headerShown: false, contentStyle: { backgroundColor: THEME.bg } }}
+                >
+                    <Stack.Screen name="index" />
+                    <Stack.Screen name="(tabs)" />
+                    <Stack.Screen name="session/[id]" />
+                    <Stack.Screen name="onboarding" options={{ gestureEnabled: false }} />
+                    <Stack.Screen name="paywall" options={{ presentation: 'modal' }} />
+                </Stack>
+            </SafeAreaProvider>
+        </GestureHandlerRootView>
+    );
 }
 
 export default crashReporter.wrap(RootLayout);

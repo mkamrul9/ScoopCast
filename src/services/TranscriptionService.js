@@ -40,9 +40,7 @@ import { analytics } from './AnalyticsService';
 
 class TranscriptionService {
     constructor() {
-        // ─── PRODUCTION: set in .env ─────────────────────────────────────────
-        // this._baseUrl = process.env.EXPO_PUBLIC_TRANSCRIPTION_URL;
-        this._baseUrl = null; // stub — remove when backend is ready
+        this._baseUrl = process.env.EXPO_PUBLIC_TRANSCRIPTION_URL ?? null;
     }
 
     /**
@@ -77,7 +75,10 @@ class TranscriptionService {
             // return result;
             // ─────────────────────────────────────────────────────────────────
 
-            // Stub: simulate a 1.5s network call then return mock transcript
+            // Never show an invented transcript to a real user.
+            if (!__DEV__) return null;
+
+            // Development stub: simulate a 1.5s network call then return mock transcript
             await new Promise((resolve) => setTimeout(resolve, 1500));
 
             const mockResult = this._mockTranscript(durationMs);

@@ -11,17 +11,19 @@
 
 import React, { useEffect, useRef } from 'react';
 import { StyleSheet, Text, Animated } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { THEME } from '../constants/theme';
 
 export const Toast = ({ message, visible, onHide }) => {
     // Store the Animated.Value in a ref so it survives re-renders
     const translateY = useRef(new Animated.Value(-100)).current;
+    const { top } = useSafeAreaInsets();
 
     useEffect(() => {
         if (visible) {
             // Slide down from above the screen
             Animated.spring(translateY, {
-                toValue: 50,
+                toValue: top + 12,
                 useNativeDriver: true,
                 tension: 80,
                 friction: 12,
@@ -41,15 +43,18 @@ export const Toast = ({ message, visible, onHide }) => {
             // Instantly reset position when hidden (e.g. on dismiss)
             translateY.setValue(-100);
         }
-    }, [visible, translateY, onHide]);
+    }, [visible, translateY, onHide, top]);
 
     // Keep the component in the tree even when hidden so the animation
     // can run. Pointer events are disabled when invisible so it doesn't
     // block touches beneath it.
     return (
         <Animated.View
-            pointerEvents={visible ? 'auto' : 'none'}
-            style={[styles.toast, { transform: [{ translateY }] }]}
+            accessibilityLiveRegion="polite"
+            style={[
+                styles.toast,
+                { pointerEvents: visible ? 'auto' : 'none', transform: [{ translateY }] },
+            ]}
         >
             <Text style={styles.text}>{message}</Text>
         </Animated.View>
@@ -66,14 +71,9 @@ const styles = StyleSheet.create({
         paddingVertical: 12,
         borderRadius: 100,
         zIndex: 9999,
-        shadowColor: '#00FFA3',
-        shadowOffset: { width: 0, height: 4 },
-        shadowOpacity: 0.3,
-        shadowRadius: 10,
-        elevation: 5,
     },
     text: {
-        color: THEME.bg,
+        color: '#FFF',
         fontWeight: 'bold',
         fontSize: 14,
     },

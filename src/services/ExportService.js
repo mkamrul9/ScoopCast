@@ -1,109 +1,84 @@
 // src/services/ExportService.js
 //
-// Export and sharing for ScoopCast recordings.
-//
-// FREE TIER: Share the raw M4A via the OS share sheet (native → any app).
-// PRO TIER:  MP3 / WAV conversion via ffmpeg-kit-react-native (commented in).
-//
-// SETUP FOR PRO EXPORT:
-//   npm install ffmpeg-kit-react-native
-//   (requires a bare/dev-client build — not available in Expo Go)
-//   Uncomment the FFmpegKit block in convertAndShare()
+// Everything that leaves the app goes through the OS share sheet, so the user
+// always picks where it goes: full recordings, clips, reels, and text notes.
 
+import { Directory, File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system';
+import { parseM4a, writeClip } from '../audio/m4a';
+import { audacityLabels, reelRanges, showNotes } from '../utils/flags';
+import { safeFileName } from '../utils/format';
+import { resolveSessionUri, withReader } from './FileManager';
 import { crashReporter } from './CrashReportingService';
 import { analytics } from './AnalyticsService';
 
-// ─── PRODUCTION: Uncomment when ffmpeg-kit-react-native is installed ──────────
-// import { FFmpegKit, ReturnCode } from 'ffmpeg-kit-react-native';
-// ─────────────────────────────────────────────────────────────────────────────
+const AUDIO = { mimeType: 'audio/mp4', UTI: 'public.mpeg-4-audio' };
+const TEXT = { mimeType: 'text/plain', UTI: 'public.plain-text' };
 
-export const EXPORT_FORMATS = {
-    M4A: 'm4a',   // Free — native, no conversion
-    MP3: 'mp3',   // Pro — ffmpeg conversion
-    WAV: 'wav',   // Pro — ffmpeg conversion
+/** An empty file in a scratch folder that is cleared before each share. */
+const shareFile = (fileName) => {
+    const folder = new Directory(Paths.cache, 'share');
+    if (folder.exists) folder.delete();
+    folder.create({ intermediates: true });
+    return new File(folder, fileName);
+};
+
+const clipTo = (session, ranges, file) => {
+    const source = resolveSessionUri(session);
+    if (!source) throw new Error('Audio file is missing');
+    file.create();
+    const output = file.open();
+    try {
+        withReader(source, (reader) =>
+            writeClip(reader, parseM4a(reader), ranges, (bytes) => output.writeBytes(bytes)));
+    } finally {
+        output.close();
+    }
 };
 
 class ExportService {
-
-    /**
-     * Share the raw M4A file via the OS share sheet. Available to all users.
-     *
-     * @param {string} uri    - File URI of the M4A recording
-     * @param {string} name   - Session name for the filename
-     * @returns {Promise<boolean>} true if shared successfully
-     */
-    async shareM4A(uri, name = 'recording') {
+    /** @returns {Promise<boolean>} false if sharing failed or is unavailable */
+    async _share(format, fileName, type, fill) {
         try {
-            const isAvailable = await Sharing.isAvailableAsync();
-            if (!isAvailable) {
-                console.warn('[ExportService] Sharing not available on this device');
-                return false;
-            }
-
-            const safeName = name.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
-            const shareUri = `${FileSystem.cacheDirectory}${safeName}.m4a`;
-
-            // Copy to cache with a clean filename before sharing
-            await FileSystem.copyAsync({ from: uri, to: shareUri });
-
-            await Sharing.shareAsync(shareUri, {
-                mimeType: 'audio/m4a',
-                dialogTitle: `Share "${name}"`,
-                UTI: 'public.mpeg-4-audio',
-            });
-
-            analytics.sessionExported({ format: EXPORT_FORMATS.M4A });
+            if (!(await Sharing.isAvailableAsync())) return false;
+            const file = shareFile(fileName);
+            fill(file);
+            await Sharing.shareAsync(file.uri, { ...type, dialogTitle: `Share ${fileName}` });
+            analytics.sessionExported({ format });
             return true;
-
         } catch (error) {
-            crashReporter.captureException(error, { source: 'ExportService.shareM4A' });
+            crashReporter.captureException(error, { source: `ExportService.${format}` });
             return false;
         }
     }
 
-    /**
-     * Convert to MP3 or WAV and share. Pro-only — gated by useFeatureGate('export').
-     *
-     * @param {string} uri       - Source M4A URI
-     * @param {string} name      - Session name
-     * @param {'mp3'|'wav'} format
-     * @returns {Promise<boolean>}
-     */
-    async convertAndShare(uri, name = 'recording', format = EXPORT_FORMATS.MP3) {
-        try {
-            const safeName = name.replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
-            const outputUri = `${FileSystem.cacheDirectory}${safeName}.${format}`;
+    shareRecording(session) {
+        return this._share('recording', `${safeFileName(session.name)}.m4a`, AUDIO, (file) => {
+            const source = resolveSessionUri(session);
+            if (!source) throw new Error('Audio file is missing');
+            new File(source).copy(file);
+        });
+    }
 
-            // ─── PRODUCTION ───────────────────────────────────────────────────
-            // const command = format === EXPORT_FORMATS.MP3
-            //   ? `-i "${uri}" -codec:a libmp3lame -qscale:a 2 "${outputUri}"`
-            //   : `-i "${uri}" -ar 44100 -ac 2 -c:a pcm_s16le "${outputUri}"`;
-            //
-            // const session = await FFmpegKit.execute(command);
-            // const returnCode = await session.getReturnCode();
-            //
-            // if (!ReturnCode.isSuccess(returnCode)) {
-            //   throw new Error(`FFmpeg failed with code: ${returnCode}`);
-            // }
-            // ─────────────────────────────────────────────────────────────────
+    shareClip(session, flag, title) {
+        const name = `${safeFileName(title)}-clip.m4a`;
+        return this._share('clip', name, AUDIO, (file) =>
+            clipTo(session, [{ start: flag.start, end: flag.end }], file));
+    }
 
-            // Stub: copy the M4A as-is for UI testing (real conversion needs FFmpeg)
-            await FileSystem.copyAsync({ from: uri, to: outputUri });
+    shareReel(session) {
+        return this._share('reel', `${safeFileName(session.name)}-highlights.m4a`, AUDIO, (file) =>
+            clipTo(session, reelRanges(session.markers), file));
+    }
 
-            await Sharing.shareAsync(outputUri, {
-                mimeType: format === EXPORT_FORMATS.MP3 ? 'audio/mpeg' : 'audio/wav',
-                dialogTitle: `Export "${name}" as ${format.toUpperCase()}`,
-            });
+    shareNotes(session) {
+        return this._share('notes', `${safeFileName(session.name)}-notes.txt`, TEXT, (file) =>
+            file.write(showNotes(session)));
+    }
 
-            analytics.sessionExported({ format });
-            return true;
-
-        } catch (error) {
-            crashReporter.captureException(error, { source: 'ExportService.convertAndShare' });
-            return false;
-        }
+    shareAudacityLabels(session) {
+        return this._share('labels', `${safeFileName(session.name)}-labels.txt`, TEXT, (file) =>
+            file.write(audacityLabels(session)));
     }
 }
 

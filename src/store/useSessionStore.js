@@ -1,72 +1,76 @@
 // src/store/useSessionStore.js
 //
-// Global atomic state for recording sessions using Zustand + persist middleware.
+// Saved recordings and their flags, persisted to AsyncStorage.
 //
-// WHY ASYNCSTORAGE INSTEAD OF THE OLD StorageService IN-MEMORY MAP:
-//   The old StorageService used a plain JavaScript Map() in RAM.
-//   Every app restart wiped it completely. AsyncStorage writes JSON to the
-//   device's permanent SQLite-backed key-value store, so sessions survive
-//   restarts, backgrounding, and OS cache wipes indefinitely.
-//
-// HOW PERSIST WORKS:
-//   On first mount Zustand reads the stored JSON from AsyncStorage and
-//   hydrates the store automatically — no manual loadSessions() call needed.
-//   On every set() call, Zustand serialises the state back to AsyncStorage.
+// A session:
+//   { id, name, date, duration, uri, fileName, markers, peaks }
+// `markers` are flags (see utils/flags.js); `peaks` are 0..1 bar heights for
+// the waveform. Use FileManager.resolveSessionUri() to get a playable path.
 
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { normalizeFlag } from '../utils/flags';
+
+/** v1.0 stored flags as a bare timestamp and had no waveform. */
+export const migrateSessions = (state, version) => {
+    if (version >= 1) return state;
+    return {
+        ...state,
+        sessions: (state?.sessions ?? []).map((session) => ({
+            ...session,
+            peaks: session.peaks ?? [],
+            markers: (session.markers ?? []).map((flag) => normalizeFlag(flag, session.duration)),
+        })),
+    };
+};
+
+const changeSession = (sessions, id, change) =>
+    sessions.map((session) => (session.id === id ? { ...session, ...change(session) } : session));
 
 export const useSessionStore = create(
     persist(
         (set) => ({
-            // ── State ─────────────────────────────────────────────────────────
             sessions: [],
 
-            // ── Actions ───────────────────────────────────────────────────────
+            setSessions: (sessions) => set({ sessions }),
 
-            /**
-             * Prepends a new session to the list and persists to AsyncStorage.
-             * Called by Studio immediately after the file is moved to permanent storage.
-             *
-             * @param {Object} newSession - { id, uri, duration, markers, date, name }
-             */
-            addSession: (newSession) => {
-                set((state) => ({
-                    sessions: [newSession, ...state.sessions],
-                }));
-            },
+            addSession: (session) =>
+                set((state) => ({ sessions: [session, ...state.sessions] })),
 
-            /**
-             * Renames a session by id and persists the change.
-             * The `name` field is used throughout (Library card, Settings count).
-             *
-             * @param {string} sessionId
-             * @param {string} newName
-             */
-            renameSession: (sessionId, newName) => {
-                set((state) => ({
-                    sessions: state.sessions.map((s) =>
-                        s.id === sessionId ? { ...s, name: newName } : s
-                    ),
-                }));
-            },
+            renameSession: (id, name) =>
+                set((state) => ({ sessions: changeSession(state.sessions, id, () => ({ name })) })),
 
-            /**
-             * Removes a session from the store by id and persists the change.
-             * The caller is responsible for deleting the actual audio file via
-             * deletePermanentFile() before calling this.
-             *
-             * @param {string} sessionId
-             */
-            deleteSession: (sessionId) => {
+            // The caller deletes the audio file first (see useDeleteRecording).
+            deleteSession: (id) =>
+                set((state) => ({ sessions: state.sessions.filter((s) => s.id !== id) })),
+
+            addFlag: (id, flag) =>
                 set((state) => ({
-                    sessions: state.sessions.filter((s) => s.id !== sessionId),
-                }));
-            },
+                    sessions: changeSession(state.sessions, id, (session) => ({
+                        markers: [...(session.markers ?? []), normalizeFlag(flag, session.duration)],
+                    })),
+                })),
+
+            updateFlag: (id, flagId, changes) =>
+                set((state) => ({
+                    sessions: changeSession(state.sessions, id, (session) => ({
+                        markers: session.markers.map((flag) =>
+                            flag.id === flagId ? { ...flag, ...changes } : flag),
+                    })),
+                })),
+
+            deleteFlag: (id, flagId) =>
+                set((state) => ({
+                    sessions: changeSession(state.sessions, id, (session) => ({
+                        markers: session.markers.filter((flag) => flag.id !== flagId),
+                    })),
+                })),
         }),
         {
-            name: 'scoopcast-sessions-v1', // AsyncStorage key — bump suffix to wipe old data on schema changes
+            name: 'scoopcast-sessions-v1',
+            version: 1,
+            migrate: migrateSessions,
             storage: createJSONStorage(() => AsyncStorage),
         }
     )

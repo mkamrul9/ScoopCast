@@ -14,7 +14,7 @@ jobs:
       - name: Instantiate Node.js Runtime
         uses: actions/setup-node@v4
         with:
-          node-version: 18
+          node-version: 22
           cache: 'npm'
 
       - name: Materialize Dependency Trees

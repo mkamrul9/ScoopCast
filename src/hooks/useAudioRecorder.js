@@ -1,123 +1,173 @@
-import { useState, useCallback, useRef } from 'react';
-import { Audio } from 'expo-av';
+// src/hooks/useAudioRecorder.js
+//
+// One recording at a time: start → (pause ⇄ resume) → stop.
+//
+// A recording can also be ended from outside the app: Android shows a
+// notification with its own Stop button. So the result is delivered through
+// `onFinished`, exactly once, no matter who stopped it.
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { PermissionsAndroid, Platform } from 'react-native';
+import {
+    RecordingPresets,
+    requestRecordingPermissionsAsync,
+    setAudioModeAsync,
+    useAudioRecorder as useNativeRecorder,
+} from 'expo-audio';
+import { crashReporter } from '../services/CrashReportingService';
+import { useRecorderStore } from '../store/useRecorderStore';
+import { useSettingsStore } from '../store/useSettingsStore';
+import { downsample, normalizeLevel } from '../utils/levels';
+
+const BAR_COUNT = 40;
+const PEAK_COUNT = 160;
+const TICK_MS = 100;
+const SILENT_BARS = new Array(BAR_COUNT).fill(0);
+
+const recordingOptions = (highQuality) => ({
+    ...RecordingPresets.HIGH_QUALITY,
+    isMeteringEnabled: true,
+    numberOfChannels: 1, // phone microphones are mono; stereo only doubles the file
+    bitRate: highQuality ? 128000 : 64000,
+});
+
+// Android pauses recorders in the background unless shouldPlayInBackground is
+// also set, even with allowsBackgroundRecording.
+const RECORDING_MODE = {
+    allowsRecording: true,
+    allowsBackgroundRecording: true,
+    shouldPlayInBackground: true,
+    playsInSilentMode: true,
+    interruptionMode: 'doNotMix',
+};
+
+export const PLAYBACK_MODE = {
+    allowsRecording: false,
+    allowsBackgroundRecording: false,
+    shouldPlayInBackground: false,
+    playsInSilentMode: true,
+    interruptionMode: 'doNotMix',
+};
+
+/** The recording notification needs this on Android 13+. Recording works either way. */
+const askForNotifications = async () => {
+    if (Platform.OS !== 'android' || Platform.Version < 33) return;
+    await PermissionsAndroid.request('android.permission.POST_NOTIFICATIONS');
+};
 
 /**
- * useAudioRecorder
- *
- * Custom hook that manages the full lifecycle of an audio recording session:
- *   - Permission requests
- *   - Recording start / stop
- *   - Real-time metering level updates (for waveform visualisation)
- *   - Duration tracking
- *
- * PERFORMANCE NOTES:
- * - `startRecording` and `stopRecording` are wrapped in `useCallback` with
- *   stable dependency arrays so their references never change between renders.
- *   This is critical: the parent component (RecordingConsole) re-renders every
- *   50ms due to the metering update. Without useCallback, new function objects
- *   would be created 20 times per second, defeating React.memo on child components.
- *
- * - `durationMillis` is tracked both as React state (for UI updates) AND as a
- *   ref (to avoid stale closures inside the status callback). The ref is the
- *   source of truth for `stopRecording`, the state drives the display.
+ * @param {(result: { uri: string, duration: number, peaks: number[] }) => void} onFinished
  */
-export function useAudioRecorder() {
-    const [recording, setRecording] = useState(null);
-    const [isRecording, setIsRecording] = useState(false);
+export function useAudioRecorder(onFinished) {
+    const [phase, setPhase] = useState('idle'); // 'idle' | 'starting' | 'recording' | 'paused' | 'stopping'
     const [durationMillis, setDurationMillis] = useState(0);
+    const [levels, setLevels] = useState(SILENT_BARS);
 
-    // We keep an array of 30 bars. -160 represents absolute silence.
-    const [meteringLevels, setMeteringLevels] = useState(new Array(30).fill(-160));
+    const active = useRef(false); // a recording exists that hasn't been delivered yet
+    const stopping = useRef(false);
+    const duration = useRef(0);
+    const history = useRef([]);
+    const deliver = useRef(onFinished);
+    deliver.current = onFinished;
 
-    // Ref to hold the live duration without creating stale closures in callbacks
-    const durationRef = useRef(0);
-    // Ref to hold the recording object without triggering re-renders
-    const recordingRef = useRef(null);
+    const changePhase = useCallback((next) => {
+        setPhase(next);
+        useRecorderStore.getState().setBusy(next !== 'idle');
+    }, []);
 
-    /**
-     * Starts a new recording session.
-     * Always wrapped in useCallback with an empty dependency array —
-     * this function never needs to change after mount.
-     */
-    const startRecording = useCallback(async () => {
+    const finish = useCallback(async (uri) => {
+        if (!active.current) return;
+        active.current = false;
+        const result = {
+            uri,
+            duration: duration.current,
+            peaks: downsample(history.current, PEAK_COUNT),
+        };
         try {
-            // Reset state for a pristine new session
-            durationRef.current = 0;
-            setDurationMillis(0);
-            setMeteringLevels(new Array(30).fill(-160));
+            await setAudioModeAsync(PLAYBACK_MODE);
+        } catch (error) {
+            crashReporter.captureException(error, { source: 'useAudioRecorder.finish' });
+        }
+        setLevels(SILENT_BARS);
+        setDurationMillis(0);
+        changePhase('idle');
+        if (uri) await deliver.current(result);
+    }, [changePhase]);
 
-            // ALWAYS ensure we have permissions right before creating the session!
-            const permission = await Audio.requestPermissionsAsync();
-            if (permission.status !== 'granted') {
-                console.error('[useAudioRecorder] Permission to access microphone was denied');
-                return { permissionDenied: true };
+    const recorder = useNativeRecorder(recordingOptions(true), (status) => {
+        // stop() below handles its own ending; this catches every other one.
+        if (status.isFinished && !stopping.current) finish(status.url);
+    });
+
+    const start = useCallback(async () => {
+        if (active.current) return { started: false };
+        active.current = true;
+        changePhase('starting');
+        try {
+            const permission = await requestRecordingPermissionsAsync();
+            if (!permission.granted) {
+                active.current = false;
+                changePhase('idle');
+                return { started: false, permissionDenied: true };
             }
-
-            const { recording: newRecording } = await Audio.Recording.createAsync(
-                Audio.RecordingOptionsPresets.HIGH_QUALITY,
-                (status) => {
-                    if (status.isRecording) {
-                        // Update both the ref (stale-closure-safe) and state (UI-driving)
-                        durationRef.current = status.durationMillis;
-                        setDurationMillis(status.durationMillis);
-
-                        // Extract the metering dB level
-                        if (status.metering !== undefined) {
-                            setMeteringLevels((prev) => {
-                                // Circular array: remove the oldest (index 0), push the newest to the end
-                                return [...prev.slice(1), status.metering];
-                            });
-                        }
-                    }
-                },
-                50 // The heartbeat interval: fire updates every 50ms (one per frame at 20fps metering)
+            await askForNotifications();
+            duration.current = 0;
+            history.current = [];
+            stopping.current = false;
+            await setAudioModeAsync(RECORDING_MODE);
+            await recorder.prepareToRecordAsync(
+                recordingOptions(useSettingsStore.getState().highQuality)
             );
-
-            recordingRef.current = newRecording;
-            setRecording(newRecording);
-            setIsRecording(true);
-
-        } catch (err) {
-            console.error('[useAudioRecorder] Failed to start audio engine:', err);
+            recorder.record();
+            changePhase('recording');
+            return { started: true };
+        } catch (error) {
+            crashReporter.captureException(error, { source: 'useAudioRecorder.start' });
+            active.current = false;
+            changePhase('idle');
+            return { started: false };
         }
-    }, []); // No dependencies — safe to memoize forever
+    }, [recorder, changePhase]);
 
-    /**
-     * Stops the active recording session and returns the session data.
-     * Uses recordingRef to avoid a stale closure on the recording object.
-     * Uses durationRef to capture the final precise duration.
-     *
-     * @returns {Promise<{uri: string, duration: number}|null>}
-     */
-    const stopRecording = useCallback(async () => {
-        // Use the ref so we always have the latest recording object
-        const activeRecording = recordingRef.current;
-        if (!activeRecording) return null;
+    const pause = useCallback(() => {
+        recorder.pause();
+        changePhase('paused');
+    }, [recorder, changePhase]);
 
+    const resume = useCallback(() => {
+        recorder.record();
+        changePhase('recording');
+    }, [recorder, changePhase]);
+
+    const stop = useCallback(async () => {
+        if (!active.current || stopping.current) return;
+        stopping.current = true;
+        changePhase('stopping');
+        let uri = null;
         try {
-            await activeRecording.stopAndUnloadAsync();
-            const uri = activeRecording.getURI(); // The physical local file path of the .m4a file
-
-            setIsRecording(false);
-            setRecording(null);
-            recordingRef.current = null;
-
-            // Return the compiled session payload for storage later
-            return {
-                uri,
-                duration: durationRef.current, // Use ref for the precise final value
-            };
-        } catch (err) {
-            console.error('[useAudioRecorder] Failed to gracefully halt audio engine:', err);
-            return null;
+            await recorder.stop();
+            uri = recorder.uri;
+        } catch (error) {
+            // Android throws when stopped before any audio was captured.
+            crashReporter.captureException(error, { source: 'useAudioRecorder.stop' });
         }
-    }, []); // No dependencies — uses refs for accuracy, safe to memoize forever
+        await finish(uri);
+        stopping.current = false;
+    }, [recorder, finish, changePhase]);
 
-    return {
-        isRecording,
-        durationMillis,
-        meteringLevels,
-        startRecording,
-        stopRecording,
-    };
+    useEffect(() => {
+        if (phase !== 'recording') return undefined;
+        const timer = setInterval(() => {
+            const status = recorder.getStatus();
+            if (!status.isRecording) return;
+            duration.current = status.durationMillis;
+            setDurationMillis(status.durationMillis);
+            const level = normalizeLevel(status.metering);
+            history.current.push(level);
+            setLevels((previous) => [...previous.slice(1), level]);
+        }, TICK_MS);
+        return () => clearInterval(timer);
+    }, [phase, recorder]);
+
+    return { phase, durationMillis, levels, start, pause, resume, stop };
 }

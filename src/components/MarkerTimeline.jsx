@@ -19,6 +19,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { THEME } from '../constants/theme';
+import { flagType } from '../utils/flags';
+import { formatTime } from '../utils/format';
 
 // Android requires an explicit opt-in to enable LayoutAnimation.
 // This is a module-level side-effect that only runs once.
@@ -26,24 +28,20 @@ if (Platform.OS === 'android' && UIManager.setLayoutAnimationEnabledExperimental
     UIManager.setLayoutAnimationEnabledExperimental(true);
 }
 
-const formatTime = (millis) => {
-    const totalSeconds = Math.floor(millis / 1000);
-    const minutes = Math.floor(totalSeconds / 60);
-    const seconds = totalSeconds % 60;
-    return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
-};
-
-const MarkerPill = React.memo(({ item }) => (
-    <View style={styles.markerPill}>
-        <View style={styles.iconCircle}>
-            <Ionicons name="flag" size={14} color={THEME.bg} />
+const MarkerPill = React.memo(({ item }) => {
+    const type = flagType(item.type);
+    return (
+        <View style={styles.markerPill}>
+            <View style={[styles.iconCircle, { backgroundColor: type.color }]}>
+                <Ionicons name={type.icon} size={14} color={THEME.bg} />
+            </View>
+            <View style={styles.textContainer}>
+                <Text style={styles.timeText}>{formatTime(item.time)}</Text>
+                <Text style={styles.labelText}>{type.label}</Text>
+            </View>
         </View>
-        <View style={styles.textContainer}>
-            <Text style={styles.timeText}>{formatTime(item.time)}</Text>
-            <Text style={styles.labelText}>Highlight</Text>
-        </View>
-    </View>
-));
+    );
+});
 MarkerPill.displayName = 'MarkerPill';
 
 const keyExtractor = (item) => item.id;
@@ -60,7 +58,7 @@ export const MarkerTimeline = ({ markers }) => {
         return (
             <View style={styles.emptyContainer}>
                 <Ionicons name="flag-outline" size={20} color={THEME.subText} />
-                <Text style={styles.emptyText}>Double-tap stage to drop a marker</Text>
+                <Text style={styles.emptyText}>No flags yet. You can also double-tap above</Text>
             </View>
         );
     }
@@ -86,9 +84,6 @@ const styles = StyleSheet.create({
         height: 80,
         width: '100%',
         justifyContent: 'center',
-        borderTopWidth: 1,
-        borderTopColor: '#2A2A35',
-        backgroundColor: 'rgba(26, 26, 36, 0.5)',
     },
     scrollContent: {
         paddingHorizontal: 20,
@@ -100,8 +95,6 @@ const styles = StyleSheet.create({
         flexDirection: 'row',
         justifyContent: 'center',
         alignItems: 'center',
-        borderTopWidth: 1,
-        borderTopColor: '#2A2A35',
         gap: 8,
     },
     emptyText: {
@@ -124,7 +117,6 @@ const styles = StyleSheet.create({
         width: 28,
         height: 28,
         borderRadius: 14,
-        backgroundColor: THEME.primary,
         justifyContent: 'center',
         alignItems: 'center',
     },
@@ -139,9 +131,7 @@ const styles = StyleSheet.create({
     },
     labelText: {
         color: THEME.subText,
-        fontSize: 10,
-        textTransform: 'uppercase',
+        fontSize: 11,
         fontWeight: '600',
-        letterSpacing: 0.5,
     },
 });

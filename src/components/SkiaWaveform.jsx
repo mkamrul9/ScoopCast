@@ -3,9 +3,9 @@
 // GPU-rendered audio waveform via @shopify/react-native-skia.
 //
 // HOW IT WORKS:
-//   1. Each audio sample (dBFS -160..0) is normalised to a pixel height.
+//   1. Each level (0..1, see utils/levels.js) becomes a pixel height.
 //   2. We build a single Skia Path of rounded vertical bars in useMemo —
-//      the geometry is only recalculated when `meteringLevels` changes (≈ every 50ms).
+//      the geometry is only recalculated when `levels` changes (every 100ms).
 //   3. The path is painted directly to the GPU canvas with a horizontal neon gradient.
 //   4. A second identical path is painted with a wide semi-transparent stroke first
 //      to create a "glow" halo effect without any extra draw calls.
@@ -25,11 +25,10 @@ const CANVAS_HEIGHT = 120;
 /**
  * SkiaWaveform
  *
- * @param {number[]} meteringLevels - Array of dBFS values in range [-160, 0].
- *                                    Length determines bar count (default 30).
- * @param {boolean}  isRecording    - When false, renders a dim idle flat-line.
+ * @param {number[]} levels      - Loudness values in 0..1, one per bar.
+ * @param {boolean}  isRecording - When false, renders a dim idle flat-line.
  */
-export const SkiaWaveform = React.memo(({ meteringLevels, isRecording }) => {
+export const SkiaWaveform = React.memo(({ levels, isRecording }) => {
     const { width: windowWidth } = useWindowDimensions();
     // The canvas fills the stage minus its 20px horizontal margins (×2) and 48px padding
     const CANVAS_WIDTH = windowWidth - 88;
@@ -38,13 +37,12 @@ export const SkiaWaveform = React.memo(({ meteringLevels, isRecording }) => {
     // ── Build the Skia bar path ─────────────────────────────────────────────
     const { barPath, glowPath } = useMemo(() => {
         const skPath = Skia.Path.Make();
-        const count = meteringLevels.length;
+        const count = levels.length;
         const barWidth = CANVAS_WIDTH / count;
 
-        meteringLevels.forEach((level, index) => {
-            // Normalise dBFS (-160 = silence → 0 = max) to pixel height.
-            // Clamp to a minimum of 4px so there is always a visible baseline.
-            const normalised = Math.max(4, ((level + 160) / 160) * CANVAS_HEIGHT);
+        levels.forEach((level, index) => {
+            // At least 4px, so there is always a visible baseline.
+            const normalised = Math.max(4, level * CANVAS_HEIGHT);
 
             const x = index * barWidth + barWidth / 2;
             const startY = CENTER_Y - normalised / 2;
@@ -58,7 +56,7 @@ export const SkiaWaveform = React.memo(({ meteringLevels, isRecording }) => {
         const glowSkPath = skPath.copy();
 
         return { barPath: skPath, glowPath: glowSkPath };
-    }, [meteringLevels, CANVAS_WIDTH]);
+    }, [levels, CANVAS_WIDTH, CENTER_Y]);
 
     // Idle state: dim, flat single line across center
     const idlePath = useMemo(() => {
@@ -66,7 +64,7 @@ export const SkiaWaveform = React.memo(({ meteringLevels, isRecording }) => {
         p.moveTo(0, CENTER_Y);
         p.lineTo(CANVAS_WIDTH, CENTER_Y);
         return p;
-    }, [CANVAS_WIDTH]);
+    }, [CANVAS_WIDTH, CENTER_Y]);
 
     return (
         <View style={[styles.container, { width: CANVAS_WIDTH }]}>

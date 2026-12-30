@@ -1,166 +1,67 @@
-# EchoRoute
+# ScoopCast
 
-[![Expo SDK](https://img.shields.io/badge/Expo%20SDK-54.0.0-blue)](https://expo.dev)  
-[![React Native](https://img.shields.io/badge/React%20Native-0.73.5-green)](https://reactnative.dev)  
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
+**Share the moment, not the hour.** ScoopCast is an audio recorder for interviews, podcasts, lectures and meetings. When someone says something good, tap a flag: it keeps the seconds that just went by. Afterwards every flag is a clip, ready to share.
 
----
+Built with Expo SDK 54 and React Native 0.81, for Android and iOS.
 
-## 📖 Overview
+## What it does
 
-**EchoRoute** is a lightweight, cross‑platform React Native application built with **Expo SDK 54** that captures high‑fidelity audio, lets users drop temporal markers during a recording session, and stores the sessions locally for later playback and analysis.  It is aimed at field researchers, journalists, and anyone who needs context‑rich audio recordings without relying on network connectivity.
+- **Look-back flags.** Tap Highlight, Quote, Fact-check or Follow up, or double-tap the screen. Each flag reaches back 5, 10, 15 or 30 seconds.
+- **Lossless clips.** Share one moment as an M4A, without re-encoding.
+- **Highlight reel.** Play or share all the moments of a recording back to back.
+- **Moments library.** Search every flag and note across all recordings.
+- **Exports.** Full recording, show notes with timestamps, and Audacity labels.
+- **Keeps recording** with the screen off, and recovers finished recordings that never reached the library.
+- **Private.** No account, no uploads, no analytics. See [PRIVACY.md](PRIVACY.md).
 
----
+## Run it
 
-## ✨ Core Features
-
-| Feature | Description |
-|---------|-------------|
-| **One‑tap recording** | Press the circular button to start/stop recording. The button changes colour (primary → danger) and a subtle shadow indicates the active state. |
-| **Marker insertion** | Double‑tap while recording adds a timestamped marker chip, allowing you to flag important moments. |
-| **Session list** | Completed sessions are shown in a scrollable list with duration, marker count and a preview play button. |
-| **Local‑first storage** | Sessions are persisted immediately to the device filesystem via `expo-file-system`, guaranteeing offline reliability. |
-| **Theming** | All colours are defined in the `THEME` constant for easy dark‑mode or brand customisation. |
-| **OTA updates** | Production hot‑fixes can be delivered instantly via **EAS Update** without App Store review. |
-| **Automated CI/CD** | GitHub Actions runs lint, tests and triggers an EAS production build on every push to `main`. |
-
----
-
-## 🛠️ Tech Stack
-
-- **Framework**: React Native (0.73.x) with **Expo SDK 54**
-- **Audio**: `expo-av` (`Audio.Recording`)
-- **Gestures**: `react-native-gesture-handler` + **Reanimated 2** for smooth double‑tap handling
-- **State**: React hooks (`useState`, `useEffect`)
-- **Persistence**: `expo-file-system`
-- **Testing**: Jest + `react-test-renderer`
-- **CI/CD**: EAS Build & Update, GitHub Actions (`.github/workflows/deploy.yml`)
-- **Version control**: Git, `eas.json` for build profiles
-
----
-
-## 🚀 Getting Started
-
-### Prerequisites
-
-- **Node.js** ≥ 18 (use `nvm` or `nvs` to manage versions)
-- **Expo CLI** (`npm i -g expo-cli`)
-- **Java Runtime** (required for EAS builds – install OpenJDK 17 via `winget install Microsoft.OpenJDK.17` on Windows)
-
-### Installation
+You need Node.js 20.19.4 or newer.
 
 ```bash
-# Clone the repository
-git clone https://github.com/your‑org/EchoRoute.git
-cd EchoRoute
-
-# Install dependencies (includes react‑test‑renderer)
 npm ci
+npx expo start
 ```
 
-### Running the app locally
+Background recording, the recording notification and the app icon need a real build, not Expo Go:
 
 ```bash
-# Start the Metro bundler and launch the Expo Go client
-npx expo start -c
+npx eas-cli build --platform android --profile preview   # installable APK
 ```
 
-- Scan the QR code with the Expo Go app on iOS/Android, or press **i** / **a** in the terminal to open an emulator.
-- The app will request microphone permission on first launch.
+`npm run web` opens a browser preview. It is for working on the interface only: files, sharing and the live waveform need a phone.
 
-### Running the test suite
+## Test it
 
 ```bash
-npm test -- --watchAll=false --maxWorkers=2
+npm test
+npx expo-doctor
 ```
 
-All tests should pass. The suite currently covers the UI button component and basic interaction logic.
+[`.maestro/recording-flow.yaml`](.maestro/recording-flow.yaml) records, flags and saves on a connected device or emulator, using [Maestro](https://maestro.mobile.dev).
 
----
+## How it is organised
 
-## 📦 Build & Deploy
+| Path | What it holds |
+|---|---|
+| `app/` | Screens: Studio, Library, Settings, the player and onboarding |
+| `src/audio/m4a.js` | Cuts and joins M4A recordings without re-encoding |
+| `src/hooks/useAudioRecorder.js` | Recording, including stops from the Android notification |
+| `src/services/FileManager.js` | Where audio lives on disk, and repair at launch |
+| `src/utils/flags.js` | Look-back, trimming, the reel and text exports |
+| `src/constants/features.js` | Switches for parts that aren't ready to ship |
+| `store/` | Store listing, release checklist and graphics |
 
-### EAS Build Profiles (`eas.json`)
+Purchases and transcription are switched off in `src/constants/features.js`. The comments there say what each one needs first.
 
-```json
-{
-  "cli": { "version": ">= 7.0.0" },
-  "build": {
-    "development": { "developmentClient": true, "distribution": "internal" },
-    "preview": { "distribution": "internal" },
-    "production": {
-      "autoIncrement": true,
-      "ios": { "simulator": false },
-      "android": { "buildType": "app-bundle" }
-    }
-  },
-  "submit": { "production": {} }
-}
-```
+## Release
 
-- **Development** – fast builds for internal testing (`eas build --profile development`).
-- **Production** – automatically increments version numbers and produces an AAB for Android and an IPA for iOS.
+Follow [store/RELEASE.md](store/RELEASE.md). Every push to `main` starts a production Android build on EAS.
 
-### CI/CD (GitHub Actions)
+## License
 
-The workflow (`.github/workflows/deploy.yml`) runs on every push to `main`:
+MIT
 
-1. Checks out the code.
-2. Installs Node.js and caches `npm` modules.
-3. Installs dependencies (`npm ci`).
-4. Executes the Jest test suite.
-5. Authenticates with Expo (`expo/expo-github-action`).
-6. Triggers a non‑interactive production build with `eas build`.
+## Contact
 
----
-
-## 🔧 Contributing
-
-We welcome contributions! Follow these steps:
-
-1. **Fork the repository** and create a feature branch:
-
-   ```bash
-   git checkout -b feature/awesome‑feature
-   ```
-
-2. **Install dependencies** (`npm ci`).
-3. **Write tests** for any new code (Jest is the default test runner).
-4. **Run lint & tests** before committing:
-
-   ```bash
-   npm test
-   ```
-
-5. **Open a Pull Request** targeting the `main` branch. Ensure the CI workflow passes.
-6. **Documentation** – update `docs/app_overview.md` or the README when adding new features.
-
-### Code Style
-
-- Use **Prettier** formatting (`npm run format`).
-- Follow the existing component naming convention (`PascalCase`).
-- Keep the `THEME` constant in `app/index.jsx` for colour changes.
-
----
-
-## 📄 License
-
-This project is licensed under the **MIT License** – see the [LICENSE](LICENSE) file for details.
-
----
-
-## 🙏 Acknowledgements
-
-- **Expo** – for simplifying cross‑platform development.
-- **React Native Community** – for the gesture‑handler and Reanimated libraries.
-- **Open‑source contributors** – for the testing utilities and CI templates.
-
----
-
-## 📧 Contact & Support
-
-- **Author**: Kamrul Islam – <cdkamrul9@gmail.com>
-- **Issues**: Open a GitHub issue for bugs or feature requests.
-- **Discussion**: Join the `#echoroute` channel on our community Slack (link in the repo README).
-
----
+Kamrul Islam, <cdkamrul9@gmail.com>, or open an [issue](https://github.com/mkamrul9/ScoopCast/issues).

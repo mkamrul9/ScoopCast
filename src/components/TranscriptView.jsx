@@ -16,11 +16,12 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import * as FileSystem from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { THEME } from '../constants/theme';
 import { transcriptionService } from '../services/TranscriptionService';
 import { useEntitlementStore } from '../store/useEntitlementStore';
+import { safeFileName } from '../utils/format';
 
 // Format seconds → "0:00"
 const fmtSec = (s) => {
@@ -58,17 +59,14 @@ const TranscriptView = ({ session, onSeek }) => {
     const handleExportText = useCallback(async () => {
         if (!isPro || !transcript) return;
         try {
-            const safeName = (session.name || 'transcript').replace(/[^a-z0-9_-]/gi, '_').toLowerCase();
-            const txtUri = `${FileSystem.cacheDirectory}${safeName}.txt`;
+            const file = new File(Paths.cache, `${safeFileName(session.name)}.txt`);
             // Build a timestamped text export
             const lines = transcript.segments.map(
                 (seg) => `[${fmtSec(seg.start)}]  ${seg.text}`
             );
             const fullText = `ScoopCast Transcript\n${session.name || ''}\n\n${lines.join('\n')}`;
-            await FileSystem.writeAsStringAsync(txtUri, fullText, {
-                encoding: FileSystem.EncodingType.UTF8,
-            });
-            await Sharing.shareAsync(txtUri, {
+            file.write(fullText);
+            await Sharing.shareAsync(file.uri, {
                 mimeType: 'text/plain',
                 dialogTitle: `Export transcript — "${session.name || 'recording'}"`,
                 UTI: 'public.plain-text',

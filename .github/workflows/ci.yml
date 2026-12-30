@@ -1,0 +1,65 @@
+# Checks every branch and pull request before it can reach main, where
+# deploy.yml starts a production build.
+name: Checks
+
+on:
+  push:
+    branches-ignore: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test -- --maxWorkers=2
+      - run: npx --yes expo-doctor
+
+  # Compiles the real native app, which the JavaScript tests can't do.
+  # The APK is signed with a debug key: fine for trying out, not for the store.
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci
+      - run: npx expo prebuild --platform android --no-install
+      - name: Build APK
+        working-directory: android
+        run: ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a
+      - name: Check the APK against store rules
+        run: |
+          apk=android/app/build/outputs/apk/release/app-release.apk
+          aapt=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort -V | tail -1)
+          "$aapt" dump badging "$apk" > badging.txt
+          grep -E "^(package|targetSdkVersion|uses-permission)" badging.txt
+          grep -q "targetSdkVersion:'36'" badging.txt
+          grep -q "RECORD_AUDIO" badging.txt
+          grep -q "FOREGROUND_SERVICE_MICROPHONE" badging.txt
+          ! grep -E "EXTERNAL_STORAGE|SYSTEM_ALERT_WINDOW|MEDIA_PLAYBACK" badging.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scoopcast-test-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          retention-days: 14

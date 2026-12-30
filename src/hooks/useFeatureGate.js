@@ -15,6 +15,7 @@ import { useRouter } from 'expo-router';
 import { useEntitlementStore, FREE_LIMITS } from '../store/useEntitlementStore';
 import { useSessionStore } from '../store/useSessionStore';
 import { analytics } from '../services/AnalyticsService';
+import { FEATURES } from '../constants/features';
 
 /**
  * @param {'export'|'cloud'|'transcription'|'sessions'|'markers'} feature
@@ -31,7 +32,9 @@ export function useFeatureGate(feature, context = {}) {
     let allowed = true;
     let remaining = null;
 
-    switch (feature) {
+    // No purchases configured means no limits: never block someone from a
+    // feature they have no way to unlock.
+    switch (FEATURES.monetization ? feature : null) {
         case 'sessions': {
             // Free users: max 5 saved sessions
             if (!isPro) {

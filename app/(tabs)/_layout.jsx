@@ -3,14 +3,10 @@
 import { Tabs } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { THEME } from '../../src/constants/theme';
-
-const TAB_BAR_HEIGHT = 64;
+import { TAB_BAR_HEIGHT, THEME, tabBarBottom } from '../../src/constants/theme';
 
 export default function TabLayout() {
   const insets = useSafeAreaInsets();
-  // Ensure the tab bar floats at least 20px above the bottom, plus any system insets
-  const bottomMargin = Math.max(insets.bottom, 16) + 20;
 
   return (
     <Tabs
@@ -18,9 +14,8 @@ export default function TabLayout() {
         headerShown: false,
         tabBarStyle: {
           position: 'absolute',
-          bottom: bottomMargin,
-          left: 20,
-          right: 20,
+          bottom: tabBarBottom(insets.bottom),
+          marginHorizontal: 20,
           height: TAB_BAR_HEIGHT,
           borderRadius: 32,
           backgroundColor: THEME.surface,
@@ -34,10 +29,12 @@ export default function TabLayout() {
         },
         tabBarItemStyle: {
           height: TAB_BAR_HEIGHT,
-          paddingVertical: 10,
+          paddingVertical: 4,
         },
-        tabBarActiveTintColor: THEME.primary,
+        tabBarActiveTintColor: THEME.primaryText,
         tabBarInactiveTintColor: THEME.subText,
+        // The bar has a fixed height, so larger system fonts would be cut off.
+        tabBarAllowFontScaling: false,
         tabBarLabelStyle: {
           fontSize: 11,
           fontWeight: '700',

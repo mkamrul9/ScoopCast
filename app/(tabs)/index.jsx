@@ -1,369 +1,268 @@
 // app/(tabs)/index.jsx  →  Tab 1: Studio
 //
-// ScoopCast recording console — fully rebranded with the new purple theme.
-// Shows "X sessions remaining" for free users so they always know their limit.
+// The recorder. While it runs, one tap flags what was *just* said: a flag
+// reaches back a few seconds, so nobody has to predict the good part.
 
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
-import {
-    StyleSheet, Text, View, Pressable, Animated, Alert, Linking,
-} from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { GestureDetector, Gesture } from 'react-native-gesture-handler';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Gesture, GestureDetector } from 'react-native-gesture-handler';
+import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 
-import { useAudioRecorder } from '../../src/hooks/useAudioRecorder';
-import { audioSessionManager } from '../../src/services/AudioSessionService';
-import { SkiaWaveform } from '../../src/components/SkiaWaveform';
 import { MarkerTimeline } from '../../src/components/MarkerTimeline';
-import { makeAudioPermanent } from '../../src/services/FileManager';
-import { THEME } from '../../src/constants/theme';
-import { useSessionStore } from '../../src/store/useSessionStore';
+import { SkiaWaveform } from '../../src/components/SkiaWaveform';
 import { Toast } from '../../src/components/Toast';
+import { THEME, tabBarSpace } from '../../src/constants/theme';
+import { useAudioRecorder } from '../../src/hooks/useAudioRecorder';
 import { useFeatureGate } from '../../src/hooks/useFeatureGate';
 import { analytics } from '../../src/services/AnalyticsService';
-import { FREE_LIMITS } from '../../src/store/useEntitlementStore';
-import { useEntitlementStore } from '../../src/store/useEntitlementStore';
+import { makeAudioPermanent, probeDuration } from '../../src/services/FileManager';
+import { useSessionStore } from '../../src/store/useSessionStore';
+import { useSettingsStore } from '../../src/store/useSettingsStore';
+import { notify } from '../../src/utils/dialog';
+import { FLAG_TYPES, createFlag, normalizeFlag } from '../../src/utils/flags';
+import { formatTime } from '../../src/utils/format';
+import { buzzLight, buzzMedium, buzzSuccess } from '../../src/utils/haptics';
 
-// ─────────────────────────────────────────────────────────────────────────────
-// Studio Screen
-// ─────────────────────────────────────────────────────────────────────────────
-const StudioScreen = () => {
-    const {
-        isRecording,
-        durationMillis,
-        meteringLevels,
-        startRecording,
-        stopRecording,
-    } = useAudioRecorder();
+const defaultName = (date) => date.toLocaleString(undefined, {
+    weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit',
+});
 
+export default function StudioScreen() {
+    const router = useRouter();
+    const insets = useSafeAreaInsets();
     const addSession = useSessionStore((state) => state.addSession);
-    const sessionCount = useSessionStore((state) => state.sessions.length);
-    const isPro = useEntitlementStore((state) => state.isPro);
+    const hasSessions = useSessionStore((state) => state.sessions.length > 0);
+    const lookBackSeconds = useSettingsStore((state) => state.lookBackSeconds);
+    const { allowed: canRecord, showPaywall } = useFeatureGate('sessions');
 
-    const [markers, setMarkers] = useState([]);
-    const [toastVisible, setToastVisible] = useState(false);
-    const [toastMessage, setToastMessage] = useState('Scoop saved to Library ✓');
+    const [flags, setFlags] = useState([]);
+    const flagsRef = useRef([]);
+    const [toast, setToast] = useState(null);
+    const [micBlocked, setMicBlocked] = useState(false);
 
-    const { allowed: canSaveSession, showPaywall } = useFeatureGate('sessions');
-    const { allowed: canAddMarker, remaining: markersRemaining, showPaywall: showMarkerPaywall } = useFeatureGate('markers', { markerCount: markers.length });
-
-    // Pulse animation for the recording ring
-    const pulseAnim = useMemo(() => new Animated.Value(1), []);
-    useEffect(() => {
-        if (isRecording) {
-            const loop = Animated.loop(
-                Animated.sequence([
-                    Animated.timing(pulseAnim, { toValue: 1.18, duration: 900, useNativeDriver: true }),
-                    Animated.timing(pulseAnim, { toValue: 1, duration: 900, useNativeDriver: true }),
-                ])
-            );
-            loop.start();
-            return () => loop.stop();
-        } else {
-            pulseAnim.setValue(1);
-        }
-    }, [isRecording, pulseAnim]);
-
-    // Initialize audio hardware on mount
-    useEffect(() => {
-        async function initHardware() {
-            await audioSessionManager.configureAudioHardware();
-        }
-        initHardware();
+    const replaceFlags = useCallback((next) => {
+        flagsRef.current = next;
+        setFlags(next);
     }, []);
 
-    const formatTime = useCallback((millis) => {
-        const totalSeconds = Math.floor(millis / 1000);
-        const minutes = Math.floor(totalSeconds / 60);
-        const seconds = totalSeconds % 60;
-        return `${minutes}:${seconds < 10 ? '0' : ''}${seconds}`;
-    }, []);
+    const save = useCallback(({ uri, duration, peaks }) => {
+        const date = new Date();
+        const id = String(date.getTime());
+        const file = makeAudioPermanent(uri, id);
+        // Phone calls and other interruptions make the on-screen clock drift
+        // from the audio, so trust the file.
+        const exact = probeDuration(file.uri) ?? duration;
+        const markers = flagsRef.current.map((flag) => normalizeFlag(flag, exact));
+        addSession({
+            id, ...file, duration: exact, markers, peaks,
+            date: date.toISOString(), name: defaultName(date),
+        });
+        analytics.recordingStopped({ durationMs: exact, markerCount: markers.length });
+        replaceFlags([]);
+        buzzSuccess();
+        if (markers.length) router.push(`/session/${id}`);
+        else setToast('Saved to Library');
+    }, [addSession, replaceFlags, router]);
 
-    const handleStart = useCallback(async () => {
-        setMarkers([]);
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-        analytics.recordingStarted();
-        const result = await startRecording();
-        if (result?.permissionDenied) {
-            Alert.alert(
-                'Microphone Access Required',
-                'ScoopCast needs microphone access to record. Please enable it in Settings.',
-                [
-                    { text: 'Not Now', style: 'cancel' },
-                    { text: 'Open Settings', onPress: () => Linking.openSettings() },
-                ]
-            );
+    const { phase, durationMillis, levels, start, pause, resume, stop } = useAudioRecorder(save);
+    const isLive = phase === 'recording' || phase === 'paused';
+    const isPaused = phase === 'paused';
+
+    const handleStart = async () => {
+        // Checked before recording, never after: a finished recording is always saved.
+        if (!canRecord) {
+            showPaywall();
+            return;
         }
-    }, [startRecording]);
-
-    const addMarker = useCallback(() => {
-        if (isRecording) {
-            if (!canAddMarker) {
-                // Free marker limit reached — show the paywall
-                Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-                showMarkerPaywall();
-                return;
-            }
-            const newMarkers = [
-                { id: Date.now().toString(), time: durationMillis, label: 'Highlight Flag' },
-                ...markers,
-            ];
-            setMarkers(newMarkers);
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            analytics.markerAdded({ durationMs: durationMillis });
-            // Warn when only 1 marker slot remains on the free plan
-            if (markersRemaining === 1) {
-                setToastMessage('1 flag left on free plan');
-                setToastVisible(true);
-            }
+        replaceFlags([]);
+        buzzMedium();
+        const result = await start();
+        setMicBlocked(Boolean(result.permissionDenied));
+        if (result.started) analytics.recordingStarted();
+        else if (!result.permissionDenied) {
+            notify('Could not start recording', 'Another app may be using the microphone. Close it and try again.');
         }
-    }, [isRecording, durationMillis, canAddMarker, showMarkerPaywall, markersRemaining, markers]);
+    };
 
-    const doubleTapGesture = useMemo(() =>
-        Gesture.Tap()
-            .numberOfTaps(2)
-            .runOnJS(true)
-            .onEnd(() => { addMarker(); }),
-        [addMarker]
-    );
+    const addFlag = useCallback((type) => {
+        if (!isLive) return;
+        const flag = createFlag({ type, time: durationMillis, lookBackMs: lookBackSeconds * 1000 });
+        replaceFlags([flag, ...flagsRef.current]);
+        buzzLight();
+        analytics.markerAdded({ durationMs: durationMillis });
+    }, [isLive, durationMillis, lookBackSeconds, replaceFlags]);
 
-    const handleStop = useCallback(async () => {
-        const sessionData = await stopRecording();
-        if (sessionData) {
-            analytics.recordingStopped({ durationMs: sessionData.duration, markerCount: markers.length });
+    const doubleTap = useMemo(() => Gesture.Tap()
+        .numberOfTaps(2)
+        .runOnJS(true)
+        .onEnd((_event, success) => { if (success) addFlag('highlight'); }),
+    [addFlag]);
 
-            if (!canSaveSession) {
-                showPaywall();
-                setMarkers([]);
-                return;
-            }
-
-            const sessionId = Date.now().toString();
-            const safeUri = await makeAudioPermanent(sessionData.uri, sessionId);
-
-            const newSessionRecord = {
-                id: sessionId,
-                uri: safeUri,
-                duration: sessionData.duration,
-                markers: [...markers],
-                date: new Date().toISOString(),
-                name: `Session ${new Date().toLocaleTimeString()}`,
-            };
-
-            addSession(newSessionRecord);
-            setMarkers([]);
-            setToastMessage('Scoop saved to Library ✓');
-            setToastVisible(true);
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+    // Pulse ring around the button while the microphone is live
+    const pulse = useRef(new Animated.Value(1)).current;
+    useEffect(() => {
+        if (phase !== 'recording') {
+            pulse.setValue(1);
+            return undefined;
         }
-    }, [stopRecording, markers, addSession, canSaveSession, showPaywall]);
+        const loop = Animated.loop(Animated.sequence([
+            Animated.timing(pulse, { toValue: 1.18, duration: 900, useNativeDriver: true }),
+            Animated.timing(pulse, { toValue: 1, duration: 900, useNativeDriver: true }),
+        ]));
+        loop.start();
+        return () => loop.stop();
+    }, [phase, pulse]);
 
-    // Sessions remaining badge (free users only)
-    const sessionsLeft = FREE_LIMITS.MAX_SESSIONS - sessionCount;
-    const showLimit = !isPro && sessionsLeft <= FREE_LIMITS.MAX_SESSIONS;
+    const hideToast = useCallback(() => setToast(null), []);
+
+    const hint = {
+        recording: `Tap a flag to keep the last ${lookBackSeconds} seconds`,
+        paused: 'Paused',
+        stopping: 'Saving…',
+    }[phase] ?? (hasSessions ? 'Ready to record' : 'Tap the mic to record your first scoop');
 
     return (
-        <SafeAreaView style={styles.container}>
+        <SafeAreaView
+            edges={['top']}
+            style={[styles.container, { paddingBottom: tabBarSpace(insets.bottom) }]}
+        >
+            <Toast message={toast ?? ''} visible={Boolean(toast)} onHide={hideToast} />
 
-            <Toast
-                message={toastMessage}
-                visible={toastVisible}
-                onHide={() => setToastVisible(false)}
-            />
-
-            {/* Header */}
             <View style={styles.header}>
-                <View style={styles.headerLeft}>
-                    <View style={styles.logoMark}>
-                        <Ionicons name="radio" size={16} color={THEME.bg} />
-                    </View>
-                    <View>
-                        <Text style={styles.appTitle}>ScoopCast</Text>
-                        <Text style={styles.appSubtitle}>Studio</Text>
-                    </View>
+                <View style={styles.logoMark}>
+                    <Ionicons name="radio" size={16} color="#FFF" />
                 </View>
-                {showLimit && !isRecording && (
-                    <Pressable onPress={showPaywall} style={[
-                        styles.limitBadge,
-                        sessionsLeft <= 1 && styles.limitBadgeDanger,
-                    ]}>
-                        <Ionicons
-                            name="layers-outline"
-                            size={12}
-                            color={sessionsLeft <= 1 ? THEME.danger : THEME.subText}
-                        />
-                        <Text style={[
-                            styles.limitText,
-                            sessionsLeft <= 1 && styles.limitTextDanger,
-                        ]}>
-                            {sessionsLeft <= 0 ? 'Limit reached' : `${sessionsLeft} left`}
-                        </Text>
-                    </Pressable>
-                )}
-                {isPro && (
-                    <View style={styles.proBadge}>
-                        <Text style={styles.proBadgeText}>✦ PRO</Text>
-                    </View>
-                )}
+                <Text style={styles.appTitle}>ScoopCast</Text>
             </View>
 
-            {/* Main Gesture Stage */}
-            <GestureDetector gesture={doubleTapGesture}>
-                <View style={[styles.stage, isRecording && styles.stageActive]}>
-
-                    {/* Timer */}
-                    <Text style={[styles.timer, isRecording && styles.timerActive]}>
+            <GestureDetector gesture={doubleTap}>
+                <View style={[styles.stage, isLive && styles.stageActive]}>
+                    <Text style={[styles.timer, isLive && styles.timerActive]}>
                         {formatTime(durationMillis)}
                     </Text>
-
-                    <SkiaWaveform
-                        meteringLevels={meteringLevels}
-                        isRecording={isRecording}
-                    />
-
-                    <Text style={styles.helperText}>
-                        {isRecording
-                            ? 'Double-tap anywhere to drop a flag'
-                            : sessionCount === 0
-                                ? 'Tap to record your first scoop'
-                                : 'Ready to record'}
-                    </Text>
+                    <SkiaWaveform levels={levels} isRecording={phase === 'recording'} />
+                    <Text style={styles.hint}>{hint}</Text>
+                    {micBlocked && (
+                        <Pressable style={styles.blocked} onPress={() => Linking.openSettings()}
+                            accessibilityRole="button">
+                            <Text style={styles.blockedText}>
+                                ScoopCast can’t hear you. Tap to allow the microphone in Settings.
+                            </Text>
+                        </Pressable>
+                    )}
                 </View>
             </GestureDetector>
 
-            {/* Marker Timeline */}
-            {isRecording && <MarkerTimeline markers={markers} />}
-
-            {/* Control Deck */}
-            <View style={styles.controlDeck}>
-                {/* Pulse ring */}
-                {isRecording && (
-                    <Animated.View style={[
-                        styles.pulseRing,
-                        { transform: [{ scale: pulseAnim }] },
-                    ]} />
-                )}
-
-                <Pressable
-                    testID="recordButton"
-                    style={[styles.recordButton, isRecording && styles.recordingButtonActive]}
-                    onPress={isRecording ? handleStop : handleStart}
-                    accessibilityLabel={isRecording ? 'Stop recording' : 'Start recording'}
-                    accessibilityRole="button"
-                >
-                    {isRecording ? (
-                        <Ionicons name="square" size={28} color="#FFF" />
-                    ) : (
-                        <Ionicons name="mic" size={34} color="#FFF" />
-                    )}
-                </Pressable>
-
-                {isRecording && (
-                    <View style={styles.recordingIndicator}>
-                        <View style={styles.recordingDot} />
-                        <Text style={styles.recordingLabel}>REC · {markers.length} flags</Text>
+            {isLive && (
+                <>
+                    <MarkerTimeline markers={flags} />
+                    <View style={styles.flagRow}>
+                        {FLAG_TYPES.map((type) => (
+                            <Pressable
+                                key={type.id}
+                                testID={`flag-${type.id}`}
+                                style={({ pressed }) => [
+                                    styles.flagButton,
+                                    { borderColor: `${type.color}66` },
+                                    pressed && { backgroundColor: `${type.color}33` },
+                                ]}
+                                onPress={() => addFlag(type.id)}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Flag the last ${lookBackSeconds} seconds as ${type.label}`}
+                            >
+                                <Ionicons name={type.icon} size={20} color={type.color} />
+                                <Text style={styles.flagText} numberOfLines={1}>{type.label}</Text>
+                            </Pressable>
+                        ))}
                     </View>
-                )}
-            </View>
+                </>
+            )}
 
+            <View style={styles.controls}>
+                <View style={styles.side}>
+                    {isLive && (
+                        <Pressable style={styles.pause} onPress={isPaused ? resume : pause}
+                            accessibilityRole="button"
+                            accessibilityLabel={isPaused ? 'Resume recording' : 'Pause recording'}>
+                            <Ionicons name={isPaused ? 'mic' : 'pause'} size={22} color={THEME.text} />
+                        </Pressable>
+                    )}
+                </View>
+                <View>
+                    {phase === 'recording' && (
+                        <Animated.View style={[styles.pulse, { transform: [{ scale: pulse }] }]} />
+                    )}
+                    <Pressable
+                        testID="recordButton"
+                        style={[styles.record, isLive && styles.recordActive]}
+                        onPress={isLive ? stop : handleStart}
+                        disabled={phase === 'starting' || phase === 'stopping'}
+                        accessibilityRole="button"
+                        accessibilityLabel={isLive ? 'Stop and save recording' : 'Start recording'}
+                    >
+                        <Ionicons name={isLive ? 'square' : 'mic'} size={isLive ? 26 : 34} color="#FFF" />
+                    </Pressable>
+                </View>
+                <View style={styles.side} />
+            </View>
         </SafeAreaView>
     );
-};
+}
 
-export default React.memo(StudioScreen);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// STYLES
-// ─────────────────────────────────────────────────────────────────────────────
 const styles = StyleSheet.create({
     container: { flex: 1, backgroundColor: THEME.bg },
-
-    // Header
     header: {
-        flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between',
+        flexDirection: 'row', alignItems: 'center', gap: 10,
         paddingHorizontal: 20, paddingTop: 16, paddingBottom: 12,
     },
-    headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 10 },
     logoMark: {
         width: 32, height: 32, borderRadius: 10, backgroundColor: THEME.primary,
         justifyContent: 'center', alignItems: 'center',
     },
-    appTitle: { fontSize: 22, fontWeight: '900', color: THEME.text, letterSpacing: 0.5 },
-    appSubtitle: {
-        fontSize: 10, color: THEME.primary, fontWeight: '700',
-        textTransform: 'uppercase', letterSpacing: 2, marginTop: 1,
-    },
+    appTitle: { fontSize: 22, fontWeight: '900', color: THEME.text },
 
-    // Limit badge (free users)
-    limitBadge: {
-        flexDirection: 'row', alignItems: 'center', gap: 4,
-        backgroundColor: THEME.surface, borderRadius: 100,
-        paddingHorizontal: 10, paddingVertical: 5,
-        borderWidth: 1, borderColor: THEME.border,
-    },
-    limitBadgeDanger: { borderColor: THEME.danger + '50', backgroundColor: THEME.danger + '10' },
-    limitText: { fontSize: 11, color: THEME.subText, fontWeight: '700' },
-    limitTextDanger: { color: THEME.danger },
-
-    // Pro badge
-    proBadge: {
-        backgroundColor: THEME.gold + '20', borderRadius: 100,
-        paddingHorizontal: 10, paddingVertical: 5,
-        borderWidth: 1, borderColor: THEME.gold + '40',
-    },
-    proBadgeText: { fontSize: 11, color: THEME.gold, fontWeight: '800', letterSpacing: 1 },
-
-    // Stage
     stage: {
-        flex: 1,
-        marginHorizontal: 16,
-        backgroundColor: THEME.surface,
-        borderRadius: 28,
-        justifyContent: 'center',
-        alignItems: 'center',
-        borderWidth: 1,
-        borderColor: THEME.border,
-        overflow: 'hidden',
+        flex: 1, marginHorizontal: 16, paddingHorizontal: 20, borderRadius: 28,
+        backgroundColor: THEME.surface, borderWidth: 1, borderColor: THEME.border,
+        justifyContent: 'center', alignItems: 'center', overflow: 'hidden',
     },
-    stageActive: {
-        borderColor: THEME.primary + '40',
-        backgroundColor: THEME.surface,
-    },
+    stageActive: { borderColor: `${THEME.primary}80` },
     timer: {
-        fontSize: 64, fontWeight: '200', color: THEME.subText,
-        fontVariant: ['tabular-nums'], letterSpacing: -2,
+        fontSize: 64, fontWeight: '200', color: THEME.subText, fontVariant: ['tabular-nums'],
     },
-    timerActive: { color: THEME.text, fontWeight: '300' },
-    helperText: { color: THEME.subText, marginTop: 20, fontSize: 13, letterSpacing: 0.2 },
+    timerActive: { color: THEME.text },
+    hint: { color: THEME.subText, marginTop: 16, fontSize: 14, textAlign: 'center' },
+    blocked: {
+        marginTop: 16, padding: 12, borderRadius: 12, borderWidth: 1,
+        borderColor: THEME.danger, backgroundColor: `${THEME.danger}18`,
+    },
+    blockedText: { color: THEME.text, fontSize: 13, textAlign: 'center' },
 
-    // Control deck
-    controlDeck: {
-        height: 130, justifyContent: 'center', alignItems: 'center', paddingBottom: 100,
+    flagRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16 },
+    flagButton: {
+        flex: 1, alignItems: 'center', gap: 5, paddingVertical: 12, borderRadius: 16,
+        borderWidth: 1, backgroundColor: THEME.surface,
     },
-    pulseRing: {
-        position: 'absolute',
-        width: 96, height: 96, borderRadius: 48,
-        backgroundColor: THEME.danger + '18',
-        borderWidth: 1.5, borderColor: THEME.danger + '30',
+    flagText: { color: THEME.text, fontSize: 11, fontWeight: '700' },
+
+    controls: {
+        flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 28,
+        paddingTop: 20, paddingBottom: 8,
     },
-    recordButton: {
-        width: 72, height: 72, borderRadius: 36,
-        backgroundColor: THEME.primary,
+    side: { width: 52, height: 52 },
+    pause: {
+        flex: 1, borderRadius: 26, backgroundColor: THEME.surfaceHigh,
+        alignItems: 'center', justifyContent: 'center',
+    },
+    pulse: {
+        position: 'absolute', width: 76, height: 76, borderRadius: 38,
+        backgroundColor: `${THEME.danger}40`,
+    },
+    record: {
+        width: 76, height: 76, borderRadius: 38, backgroundColor: THEME.primary,
         justifyContent: 'center', alignItems: 'center',
-        shadowColor: THEME.primary, shadowOffset: { width: 0, height: 8 },
-        shadowOpacity: 0.45, shadowRadius: 20, elevation: 12,
     },
-    recordingButtonActive: {
-        backgroundColor: THEME.danger, shadowColor: THEME.danger,
-    },
-    recordingIndicator: {
-        flexDirection: 'row', alignItems: 'center', marginTop: 14, gap: 6,
-    },
-    recordingDot: {
-        width: 6, height: 6, borderRadius: 3, backgroundColor: THEME.danger,
-    },
-    recordingLabel: {
-        color: THEME.danger, fontSize: 11, fontWeight: '800', letterSpacing: 1.5,
-    },
+    recordActive: { backgroundColor: THEME.danger },
 });

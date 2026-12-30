@@ -15,8 +15,9 @@ import {
     ScrollView, Animated, ActivityIndicator, Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
+import { Redirect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
+import { FEATURES } from '../src/constants/features';
 import { THEME } from '../src/constants/theme';
 import { purchaseService, PRODUCTS } from '../src/services/PurchaseService';
 import { useEntitlementStore } from '../src/store/useEntitlementStore';
@@ -57,7 +58,12 @@ const PlanButton = ({ label, price, badge, selected, onPress }) => (
 );
 
 // ── Main paywall ──────────────────────────────────────────────────────────────
-export default function PaywallScreen() {
+export default function PaywallRoute() {
+    // Reachable by deep link, so the route itself has to refuse to show.
+    return FEATURES.monetization ? <PaywallScreen /> : <Redirect href="/(tabs)" />;
+}
+
+function PaywallScreen() {
     const router = useRouter();
     const isPro = useEntitlementStore((state) => state.isPro);
     const [selectedPlan, setSelectedPlan] = useState(PRODUCTS.PRO_ANNUAL);
